@@ -1,0 +1,21 @@
+{
+  "name": "temur-shatranji",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "engine",
+    "server",
+    "web",
+    "bot"
+  ],
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "test:engine": "npm --workspace=engine test",
+    "test:server": "npm --workspace=server test",
+    "test:web": "npm --workspace=web test",
+    "test:bot": "npm --workspace=bot test",
+    "test": "npm run test:engine && npm run test:server && npm run test:web && npm run test:bot",
+    "typecheck": "npm --workspace=engine run typecheck && npm --workspace=server run typecheck && npm --workspace=web run typecheck && npm --workspace=bot run typecheck",
+    "build": "npm --workspace=engine run build && npm --workspace=server run build && npm --workspace=web run build && npm --workspace=bot run build"
+  }
+}

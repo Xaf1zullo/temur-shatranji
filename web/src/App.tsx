@@ -1,0 +1,922 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, LazyMotion, MotionConfig, domAnimation } from 'motion/react';
+import * as m from 'motion/react-m';
+import {
+  TamerlaneGame,
+  generateLegalMoves,
+  type Color,
+  type GameState,
+  type Move,
+  type Piece,
+  type SquareId,
+} from '@temur/engine';
+import type { AiDifficulty } from './ai/aiEngine';
+import { BoardView } from './components/BoardView';
+import { HomeHero } from './components/HomeHero';
+import { Icon, type IconName } from './components/Icons';
+import { PieceGuideModal } from './components/PieceGuideModal';
+import { PieceIcon } from './components/PieceIcon';
+import {
+  LeaderboardScreen,
+  ProfileScreen,
+  RulesScreen,
+  SettingsScreen,
+  type AppSettings,
+  type GameHistoryItem,
+  type UserProfile,
+} from './components/Screens';
+import { SegmentedControl } from './components/SegmentedControl';
+import { uz } from './i18n';
+import { playSound } from './sound';
+import {
+  buildInviteUrl,
+  getDevUserId,
+  getStartParam,
+  getTelegramWebApp,
+  hapticImpact,
+  hapticNotify,
+  initTelegramWebApp,
+} from './telegram';
+
+type TabId = 'home' | 'leaderboard' | 'rules' | 'profile' | 'settings';
+type TimeControl = '3+2' | '5+3' | '10+0';
+type PlayMode = 'online' | 'friend' | 'bot' | 'local';
+
+interface OnlineRoomMeta {
+  gameId: string;
+  inviteCode: string;
+  myColor: Color | null;
+  status: string;
+  whiteMs: number;
+  blackMs: number;
+  lastTickAt: number;
+  drawOfferBy: Color | null;
+  whiteName: string;
+  blackName: string;
+  whiteElo?: number;
+  blackElo?: number;
+}
+
+const BOT_LEVELS: AiDifficulty[] = ['easy', 'medium', 'hard'];
+const TIME_CONTROLS: TimeControl[] = ['3+2', '5+3', '10+0'];
+
+const NAV_ITEMS: Array<{ id: TabId; icon: IconName; label: string }> = [
+  { id: 'home', icon: 'play', label: uz.nav.home },
+  { id: 'leaderboard', icon: 'leaderboard', label: uz.nav.leaderboard },
+  { id: 'rules', icon: 'rules', label: uz.nav.rules },
+  { id: 'profile', icon: 'profile', label: uz.nav.profile },
+  { id: 'settings', icon: 'settings', label: uz.nav.settings },
+];
+
+const SCREEN_IN = {
+  initial: { opacity: 0 },
+  animate: { opacity: 1 },
+  transition: { duration: 0.18 },
+};
+
+/** For panels that need an answer or announce the result */
+const POP_IN = {
+  initial: { opacity: 0, scale: 0.94 },
+  animate: { opacity: 1, scale: 1 },
+  transition: { type: 'spring', stiffness: 420, damping: 26 },
+} as const;
+
+const scrollToLatestMove = (list: HTMLOListElement | null) => {
+  if (list) {
+    list.scrollLeft = list.scrollWidth;
+    list.scrollTop = list.scrollHeight;
+  }
+};
+
+function formatClock(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return `${m}:${s.toString().padStart(2, '0')}`;
+}
+
+export const App: React.FC = () => {
+  const [tab, setTab] = useState<TabId>('home');
+  const [activeMode, setActiveMode] = useState<PlayMode | null>(null);
+  const [timeControl, setTimeControl] = useState<TimeControl>('5+3');
+  const [botDifficulty, setBotDifficulty] = useState<AiDifficulty>('medium');
+  const [botPlayerColor, setBotPlayerColor] = useState<Color>('w');
+  const [botThinking, setBotThinking] = useState(false);
+
+  const [game, setGame] = useState<TamerlaneGame>(() => new TamerlaneGame());
+  const [gameTick, setGameTick] = useState(0); // forces React re-render on mutable TamerlaneGame wrapper
+  const [flipped, setFlipped] = useState(false);
+  const [lastMove, setLastMove] = useState<{ from: SquareId; to: SquareId } | null>(null);
+  const [inspectedPiece, setInspectedPiece] = useState<Piece | null>(null);
+  const [resignConfirm, setResignConfirm] = useState(false);
+
+  const [settings, setSettings] = useState<AppSettings>({
+    sound: true,
+    haptics: true,
+    showCoords: true,
+  });
+
+  // Online / Telegram state
+  const [user, setUser] = useState<UserProfile | null>(null);
+  const [leaderboard, setLeaderboard] = useState<UserProfile[]>([]);
+  const [loadingLb, setLoadingLb] = useState(false);
+  const [userGames, setUserGames] = useState<GameHistoryItem[]>([]);
+  const [searchingOnline, setSearchingOnline] = useState(false);
+  const [onlineRoom, setOnlineRoom] = useState<OnlineRoomMeta | null>(null);
+  const [inviteCopied, setInviteCopied] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
+  const [botUsername, setBotUsername] = useState<string | null>(null);
+
+  const wsRef = useRef<WebSocket | null>(null);
+  // Id of the online game on screen; a ref so WebSocket callbacks always see the current value
+  const activeGameIdRef = useRef<string | null>(null);
+  const workerRef = useRef<Worker | null>(null);
+  const aiReqIdRef = useRef(0);
+  const [clockDisplay, setClockDisplay] = useState<{ w: number; b: number }>({ w: 300_000, b: 300_000 });
+
+  const state: GameState = useMemo(() => {
+    void gameTick;
+    return game.getState();
+  }, [game, gameTick]);
+
+  const legalMoves = useMemo(() => {
+    void gameTick;
+    return generateLegalMoves(state);
+  }, [state, gameTick]);
+
+  const authHeaders = (): Record<string, string> => {
+    const tg = getTelegramWebApp();
+    if (tg?.initData) {
+      return { 'x-telegram-init-data': tg.initData };
+    }
+    return { 'x-dev-user-id': getDevUserId() };
+  };
+
+  // Subscribe to an online game now, or as soon as the socket (re)connects
+  const subscribeToGame = (gameId: string) => {
+    activeGameIdRef.current = gameId;
+    const ws = wsRef.current;
+    if (ws?.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'game:join', gameId }));
+    }
+  };
+
+  // Init Telegram WebApp & Authenticate
+  useEffect(() => {
+    initTelegramWebApp();
+    const fetchAuth = async () => {
+      try {
+        const res = await fetch('/api/me', { headers: authHeaders() });
+        if (res.ok) {
+          const data = (await res.json()) as { user: UserProfile };
+          setUser(data.user);
+        }
+      } catch {
+        // Offline / standalone mode
+      }
+    };
+    void fetchAuth();
+
+    fetch('/api/config')
+      .then((r) => r.json())
+      .then((d: { botUsername?: string | null }) => setBotUsername(d.botUsername ?? null))
+      .catch(() => {});
+  }, []);
+
+  // Telegram BackButton integration
+  useEffect(() => {
+    const tg = getTelegramWebApp();
+    if (!tg?.BackButton) return;
+    if (activeMode) {
+      const onBack = () => exitGame();
+      tg.BackButton.show();
+      tg.BackButton.onClick(onBack);
+      return () => {
+        tg.BackButton?.offClick(onBack);
+        tg.BackButton?.hide();
+      };
+    }
+    tg.BackButton.hide();
+  }, [activeMode]);
+
+  // Connect WebSocket with automatic reconnect
+  useEffect(() => {
+    let closedByEffect = false;
+    let retryTimer: number | null = null;
+
+    const connectWs = () => {
+      const tg = getTelegramWebApp();
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const qs = tg?.initData
+        ? `initData=${encodeURIComponent(tg.initData)}`
+        : `devUserId=${encodeURIComponent(getDevUserId())}`;
+      const ws = new WebSocket(`${proto}//${window.location.host}/ws?${qs}`);
+      wsRef.current = ws;
+
+      ws.onopen = () => {
+        setReconnecting(false);
+        if (activeGameIdRef.current) {
+          subscribeToGame(activeGameIdRef.current);
+        }
+      };
+
+      ws.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(String(ev.data)) as Record<string, unknown>;
+          if (msg.type === 'auth:ok') {
+            setUser(msg.user as UserProfile);
+          } else if (msg.type === 'matchmaking:matched') {
+            const gameId = String(msg.gameId);
+            const myColor = msg.color as Color;
+            setSearchingOnline(false);
+            setActiveMode('online');
+            setFlipped(myColor === 'b');
+            subscribeToGame(gameId);
+          } else if (msg.type === 'game:state') {
+            const roomState = msg.state as {
+              gameId: string;
+              inviteCode: string;
+              status: string;
+              turn: Color;
+              winner: Color | null;
+              fen: string;
+              whiteMs: number;
+              blackMs: number;
+              lastTickAt: number;
+              drawOfferBy: Color | null;
+              whitePlayer: { id: string; firstName: string; elo: number } | null;
+              blackPlayer: { id: string; firstName: string; elo: number } | null;
+              moveHistory: Array<{
+                from: string;
+                to: string;
+                kind: string;
+                notation: string;
+                color: Color;
+                moveNumber: number;
+              }>;
+            };
+
+            // Ignore updates for a game the player has already left
+            if (roomState.gameId !== activeGameIdRef.current) return;
+
+            const synced = TamerlaneGame.fromFEN(roomState.fen);
+            const gs = synced.getState();
+            gs.status = (roomState.status === 'waiting' ? 'active' : roomState.status) as GameState['status'];
+            gs.winner = roomState.winner;
+            gs.moveHistory = roomState.moveHistory.map((m) => ({
+              move: {
+                from: m.from,
+                to: m.to,
+                kind: m.kind as Move['kind'],
+                notation: m.notation,
+              },
+              notation: m.notation,
+              fenAfter: roomState.fen,
+              color: m.color,
+              moveNumber: m.moveNumber,
+            }));
+
+            setGame(synced);
+            setGameTick((t) => t + 1);
+            const last = roomState.moveHistory[roomState.moveHistory.length - 1];
+            setLastMove(last ? { from: last.from, to: last.to } : null);
+
+            setUser((prevUser) => {
+              const myColor: Color | null =
+                prevUser && roomState.whitePlayer?.id === prevUser.id
+                  ? 'w'
+                  : prevUser && roomState.blackPlayer?.id === prevUser.id
+                    ? 'b'
+                    : null;
+              if (myColor === 'b') setFlipped(true);
+              setOnlineRoom({
+                gameId: roomState.gameId,
+                inviteCode: roomState.inviteCode,
+                myColor,
+                status: roomState.status,
+                whiteMs: roomState.whiteMs,
+                blackMs: roomState.blackMs,
+                lastTickAt: Date.now(),
+                drawOfferBy: roomState.drawOfferBy,
+                whiteName: roomState.whitePlayer?.firstName ?? uz.game.white,
+                blackName: roomState.blackPlayer?.firstName ?? uz.game.black,
+                whiteElo: roomState.whitePlayer?.elo,
+                blackElo: roomState.blackPlayer?.elo,
+              });
+              setClockDisplay({ w: roomState.whiteMs, b: roomState.blackMs });
+              return prevUser;
+            });
+          } else if (msg.type === 'game:draw_offered') {
+            const by = msg.by as Color;
+            setOnlineRoom((prev) => (prev ? { ...prev, drawOfferBy: by } : prev));
+          } else if (msg.type === 'game:draw_declined') {
+            setOnlineRoom((prev) => (prev ? { ...prev, drawOfferBy: null } : prev));
+          }
+        } catch {
+          // ignore malformed WS messages
+        }
+      };
+
+      ws.onclose = () => {
+        if (closedByEffect) return;
+        setReconnecting(true);
+        retryTimer = window.setTimeout(connectWs, 2000);
+      };
+    };
+
+    connectWs();
+    return () => {
+      closedByEffect = true;
+      if (retryTimer !== null) clearTimeout(retryTimer);
+      wsRef.current?.close();
+    };
+  }, []);
+
+  // Handle startapp=game_<id> deep link
+  useEffect(() => {
+    const startParam = getStartParam();
+    if (startParam && startParam.startsWith('game_')) {
+      const gameId = startParam.slice('game_'.length);
+      if (gameId) {
+        void joinFriendGame(gameId);
+      }
+    }
+  }, []);
+
+  // Tick local display clocks for online games
+  useEffect(() => {
+    if (!onlineRoom || onlineRoom.status !== 'active' || state.moveHistory.length === 0) return;
+    const id = window.setInterval(() => {
+      const elapsed = Date.now() - onlineRoom.lastTickAt;
+      setClockDisplay({
+        w: state.turn === 'w' ? Math.max(0, onlineRoom.whiteMs - elapsed) : onlineRoom.whiteMs,
+        b: state.turn === 'b' ? Math.max(0, onlineRoom.blackMs - elapsed) : onlineRoom.blackMs,
+      });
+    }, 250);
+    return () => clearInterval(id);
+  }, [onlineRoom, state.turn, state.moveHistory.length]);
+
+  // Setup Web Worker for Bot AI
+  useEffect(() => {
+    const worker = new Worker(new URL('./ai/ai.worker.ts', import.meta.url), {
+      type: 'module',
+    });
+    workerRef.current = worker;
+    return () => {
+      worker.terminate();
+      workerRef.current = null;
+    };
+  }, []);
+
+  // Trigger AI move when it's Bot's turn
+  useEffect(() => {
+    if (activeMode !== 'bot' || state.status !== 'active') return;
+    const aiColor: Color = botPlayerColor === 'w' ? 'b' : 'w';
+    if (state.turn !== aiColor) return;
+
+    const worker = workerRef.current;
+    if (!worker) return;
+
+    setBotThinking(true);
+    const reqId = ++aiReqIdRef.current;
+    const fen = game.toFEN();
+
+    const onMessage = (ev: MessageEvent<{ id: number; move: Move | null }>) => {
+      if (ev.data.id !== reqId) return;
+      worker.removeEventListener('message', onMessage);
+      setBotThinking(false);
+      if (ev.data.move) {
+        const next = game.makeMove(ev.data.move);
+        setLastMove({ from: ev.data.move.from, to: ev.data.move.to });
+        setGameTick((t) => t + 1);
+        triggerMoveFeedback(next, Boolean(ev.data.move.captured));
+      }
+    };
+
+    worker.addEventListener('message', onMessage);
+    worker.postMessage({ id: reqId, fen, difficulty: botDifficulty });
+
+    return () => {
+      // The search is abandoned (undo, exit, new game): drop its answer and unlock the board
+      worker.removeEventListener('message', onMessage);
+      setBotThinking(false);
+    };
+  }, [activeMode, botDifficulty, botPlayerColor, game, gameTick, state.status, state.turn]);
+
+  // Fetch leaderboard / profile when switching tabs
+  useEffect(() => {
+    if (tab === 'leaderboard') {
+      setLoadingLb(true);
+      fetch('/api/leaderboard?limit=30')
+        .then((r) => r.json())
+        .then((d: { leaderboard?: UserProfile[] }) => setLeaderboard(d.leaderboard ?? []))
+        .catch(() => {})
+        .finally(() => setLoadingLb(false));
+    } else if (tab === 'profile' && user) {
+      fetch(`/api/users/${user.id}/games`)
+        .then((r) => r.json())
+        .then((d: { games?: GameHistoryItem[] }) => setUserGames(d.games ?? []))
+        .catch(() => {});
+    }
+  }, [tab, user]);
+
+  const triggerMoveFeedback = (nextState: GameState, isCapture: boolean) => {
+    if (nextState.status !== 'active') {
+      playSound(settings.sound, 'end');
+      hapticNotify(settings.haptics, 'success');
+    } else if (nextState.inCheck) {
+      playSound(settings.sound, 'check');
+      hapticNotify(settings.haptics, 'warning');
+    } else if (isCapture) {
+      playSound(settings.sound, 'capture');
+      hapticImpact(settings.haptics, 'medium');
+    } else {
+      playSound(settings.sound, 'move');
+      hapticImpact(settings.haptics, 'light');
+    }
+  };
+
+  const handleBoardMove = (move: Move) => {
+    if (activeMode === 'online' || activeMode === 'friend') {
+      if (!onlineRoom) return;
+      wsRef.current?.send(
+        JSON.stringify({
+          type: 'game:move',
+          gameId: onlineRoom.gameId,
+          from: move.from,
+          to: move.to,
+          kind: move.kind,
+        }),
+      );
+      hapticImpact(settings.haptics, 'light');
+      return;
+    }
+
+    const next = game.makeMove(move);
+    setLastMove({ from: move.from, to: move.to });
+    setGameTick((t) => t + 1);
+    triggerMoveFeedback(next, Boolean(move.captured));
+  };
+
+  const startLocalGame = (mode: 'bot' | 'local') => {
+    const fresh = new TamerlaneGame();
+    setGame(fresh);
+    setGameTick((t) => t + 1);
+    setLastMove(null);
+    activeGameIdRef.current = null;
+    setOnlineRoom(null);
+    setResignConfirm(false);
+    setActiveMode(mode);
+    setFlipped(mode === 'bot' && botPlayerColor === 'b');
+  };
+
+  const startOnlineQueue = () => {
+    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
+    setSearchingOnline(true);
+    wsRef.current.send(JSON.stringify({ type: 'queue:join', timeControl }));
+  };
+
+  const cancelOnlineQueue = () => {
+    setSearchingOnline(false);
+    wsRef.current?.send(JSON.stringify({ type: 'queue:leave' }));
+  };
+
+  const createFriendGame = async () => {
+    const res = await fetch('/api/games', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({ timeControl, color: 'w' }),
+    });
+    if (!res.ok) return;
+    const { game: created } = (await res.json()) as { game: { gameId: string } };
+    setActiveMode('friend');
+    setFlipped(false);
+    subscribeToGame(created.gameId);
+  };
+
+  const joinFriendGame = async (gameId: string) => {
+    const res = await fetch(`/api/games/${gameId}/join`, {
+      method: 'POST',
+      headers: authHeaders(),
+    });
+    if (!res.ok) return;
+    setActiveMode('friend');
+    subscribeToGame(gameId);
+  };
+
+  const exitGame = () => {
+    setActiveMode(null);
+    activeGameIdRef.current = null;
+    setOnlineRoom(null);
+    setResignConfirm(false);
+    setBotThinking(false);
+  };
+
+  const renderEndBanner = () => {
+    const status = onlineRoom?.status === 'waiting' ? 'waiting' : state.status;
+    if (status === 'active' || status === 'waiting') return null;
+
+    const statusLabel = uz.game.status[status as keyof typeof uz.game.status] ?? status;
+    const winnerLabel =
+      state.winner === 'w'
+        ? uz.game.winnerWhite
+        : state.winner === 'b'
+          ? uz.game.winnerBlack
+          : uz.game.drawResult;
+
+    return (
+      <m.div className="end-banner" role="status" {...POP_IN}>
+        <strong>{winnerLabel}</strong>
+        <span>{statusLabel}</span>
+        <div className="button-row">
+          {(activeMode === 'bot' || activeMode === 'local') && (
+            <button type="button" className="btn btn-gold" onClick={() => startLocalGame(activeMode)}>
+              {uz.game.newGame}
+            </button>
+          )}
+          <button type="button" className="btn btn-on-dark" onClick={exitGame}>
+            {uz.game.backToHome}
+          </button>
+        </div>
+      </m.div>
+    );
+  };
+
+  const renderPlayerBar = (color: Color) => {
+    const isRemote = activeMode === 'online' || activeMode === 'friend';
+    const side = color === 'w' ? uz.game.white : uz.game.black;
+    const name = isRemote
+      ? (color === 'w' ? onlineRoom?.whiteName : onlineRoom?.blackName) ?? side
+      : activeMode === 'bot'
+        ? color === botPlayerColor
+          ? uz.game.you
+          : `${uz.game.bot} (${uz.home[botDifficulty].toLowerCase()})`
+        : side;
+    const elo = color === 'w' ? onlineRoom?.whiteElo : onlineRoom?.blackElo;
+    const captured = color === 'w' ? state.capturedByWhite : state.capturedByBlack;
+    const isTurn = state.status === 'active' && state.turn === color;
+
+    return (
+      <div className={isTurn ? 'player-bar is-turn' : 'player-bar'}>
+        <span className="player-mark">
+          <PieceIcon type="K" color={color} size={24} />
+        </span>
+        <span className="player-name">
+          {name}
+          {elo ? <span className="player-elo">{elo}</span> : null}
+        </span>
+        <span className="captured-icons" aria-label={uz.game.captured}>
+          {captured.map((p) => (
+            <PieceIcon key={p.id} type={p.type} color={p.color} pawnKind={p.pawnKind} size={18} />
+          ))}
+        </span>
+        {isRemote && (
+          <span className={clockDisplay[color] < 30_000 ? 'clock clock-low' : 'clock'}>
+            {formatClock(clockDisplay[color])}
+          </span>
+        )}
+      </div>
+    );
+  };
+
+  const renderGameView = () => {
+    const isRemote = activeMode === 'online' || activeMode === 'friend';
+    const isWaiting = isRemote && onlineRoom?.status === 'waiting';
+    const playerColor: Color | null =
+      activeMode === 'bot' ? botPlayerColor : isRemote ? onlineRoom?.myColor ?? null : null;
+
+    const interactive =
+      !isWaiting &&
+      state.status === 'active' &&
+      !botThinking &&
+      (!playerColor || playerColor === state.turn);
+
+    const statusText = isWaiting
+      ? uz.game.waitingOpponent
+      : state.status !== 'active'
+        ? uz.game.finished
+        : botThinking
+          ? uz.game.botThinking
+          : state.inCheck
+            ? uz.game.check
+            : playerColor
+              ? playerColor === state.turn
+                ? uz.game.yourTurn
+                : uz.game.opponentTurn
+              : state.turn === 'w'
+                ? uz.game.whiteTurn
+                : uz.game.blackTurn;
+
+    const inviteUrl = onlineRoom ? buildInviteUrl(onlineRoom.gameId, botUsername) : '';
+
+    return (
+      <div className="game-layout">
+        <div className="game-topbar">
+          <button type="button" className="icon-btn" onClick={exitGame} aria-label={uz.game.backToHome}>
+            <Icon name="back" />
+          </button>
+          <span
+            className={state.inCheck && state.status === 'active' ? 'turn-status is-check' : 'turn-status'}
+            role="status"
+          >
+            {statusText}
+          </span>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => setFlipped((f) => !f)}
+            aria-label={uz.game.flipBoard}
+            title={uz.game.flipBoard}
+          >
+            <Icon name="flip" />
+          </button>
+        </div>
+
+        <div className="game-board-col">
+          {renderPlayerBar(flipped ? 'w' : 'b')}
+          <BoardView
+            state={state}
+            legalMoves={legalMoves}
+            flipped={flipped}
+            showCoords={settings.showCoords}
+            interactive={interactive}
+            playerColor={playerColor}
+            lastMove={lastMove}
+            onMove={handleBoardMove}
+            onInspectPiece={(p) => setInspectedPiece(p)}
+          />
+          {renderPlayerBar(flipped ? 'b' : 'w')}
+        </div>
+
+        <div className="game-side">
+          {reconnecting && isRemote && <div className="info-strip">{uz.game.reconnecting}</div>}
+
+          {isWaiting && onlineRoom && (
+            <div className="panel">
+              <h2 className="panel-title">{uz.home.inviteTitle}</h2>
+              <p className="panel-text">{uz.home.inviteDesc}</p>
+              <div className="button-row">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => {
+                    const share = `https://t.me/share/url?url=${encodeURIComponent(inviteUrl)}&text=${encodeURIComponent('Temur shatranji oʻynaymizmi?')}`;
+                    const tg = getTelegramWebApp();
+                    if (tg?.openTelegramLink) tg.openTelegramLink(share);
+                    else window.open(share, '_blank');
+                  }}
+                >
+                  {uz.home.shareTelegram}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-quiet"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(inviteUrl);
+                    setInviteCopied(true);
+                    setTimeout(() => setInviteCopied(false), 1800);
+                  }}
+                >
+                  {inviteCopied ? uz.home.copied : uz.home.copyLink}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {renderEndBanner()}
+
+          {onlineRoom?.drawOfferBy && onlineRoom.drawOfferBy !== playerColor && state.status === 'active' && (
+            <m.div className="panel" {...POP_IN}>
+              <h2 className="panel-title">{uz.game.drawOffered}</h2>
+              <div className="button-row">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() =>
+                    wsRef.current?.send(
+                      JSON.stringify({ type: 'game:draw_respond', gameId: onlineRoom.gameId, accept: true }),
+                    )
+                  }
+                >
+                  {uz.game.acceptDraw}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-quiet"
+                  onClick={() =>
+                    wsRef.current?.send(
+                      JSON.stringify({ type: 'game:draw_respond', gameId: onlineRoom.gameId, accept: false }),
+                    )
+                  }
+                >
+                  {uz.game.declineDraw}
+                </button>
+              </div>
+            </m.div>
+          )}
+
+          {resignConfirm && state.status === 'active' ? (
+            <m.div className="panel" {...POP_IN}>
+              <h2 className="panel-title">{uz.game.resignConfirm}</h2>
+              <div className="button-row">
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  onClick={() => {
+                    setResignConfirm(false);
+                    if (onlineRoom) {
+                      wsRef.current?.send(JSON.stringify({ type: 'game:resign', gameId: onlineRoom.gameId }));
+                    }
+                  }}
+                >
+                  {uz.game.yes}
+                </button>
+                <button type="button" className="btn btn-quiet" onClick={() => setResignConfirm(false)}>
+                  {uz.game.no}
+                </button>
+              </div>
+            </m.div>
+          ) : (
+            <div className="button-row">
+              {!isRemote && state.moveHistory.length > 0 && state.status === 'active' && (
+                <button
+                  type="button"
+                  className="btn btn-quiet"
+                  onClick={() => {
+                    game.undo();
+                    if (activeMode === 'bot' && game.getState().moveHistory.length > 0 && game.getState().turn !== botPlayerColor) {
+                      game.undo();
+                    }
+                    const history = game.getState().moveHistory;
+                    const last = history[history.length - 1]?.move;
+                    setLastMove(last ? { from: last.from, to: last.to } : null);
+                    setGameTick((t) => t + 1);
+                  }}
+                >
+                  <Icon name="undo" size={18} />
+                  {uz.game.undo}
+                </button>
+              )}
+              {isRemote && state.status === 'active' && !isWaiting && (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-quiet"
+                    onClick={() =>
+                      onlineRoom &&
+                      wsRef.current?.send(JSON.stringify({ type: 'game:draw_offer', gameId: onlineRoom.gameId }))
+                    }
+                  >
+                    {uz.game.offerDraw}
+                  </button>
+                  <button type="button" className="btn btn-quiet" onClick={() => setResignConfirm(true)}>
+                    <Icon name="flag" size={18} />
+                    {uz.game.resign}
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+
+          <div className="moves-box">
+            {state.moveHistory.length === 0 ? (
+              <p className="panel-text">{uz.game.hintLongPress}</p>
+            ) : (
+              <ol className="moves-list" aria-label={uz.game.moves} ref={(list) => scrollToLatestMove(list)}>
+                {state.moveHistory.map((move, idx) => (
+                  <li key={idx} className="move-chip">
+                    {move.color === 'w' && <span className="move-number">{move.moveNumber}</span>}
+                    {move.notation}
+                  </li>
+                ))}
+              </ol>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  const renderHome = () => (
+    <div className="home">
+      <HomeHero />
+
+      <section className="panel home-bot">
+        <h2 className="panel-title">{uz.home.playBot}</h2>
+        <SegmentedControl
+          label={uz.home.difficulty}
+          options={BOT_LEVELS.map((level) => ({ value: level, label: uz.home[level] }))}
+          value={botDifficulty}
+          onChange={setBotDifficulty}
+        />
+        <SegmentedControl
+          label={uz.home.yourColor}
+          options={[
+            { value: 'w', label: uz.game.white, icon: <PieceIcon type="K" color="w" size={20} /> },
+            { value: 'b', label: uz.game.black, icon: <PieceIcon type="K" color="b" size={20} /> },
+          ]}
+          value={botPlayerColor}
+          onChange={setBotPlayerColor}
+        />
+        <button type="button" className="btn btn-primary btn-wide" onClick={() => startLocalGame('bot')}>
+          {uz.home.startBotGame}
+        </button>
+      </section>
+
+      <section className="panel home-people">
+        <h2 className="panel-title">{uz.home.playPeople}</h2>
+        {searchingOnline ? (
+          <div className="searching" role="status">
+            <span className="searching-mark" aria-hidden="true">
+              <PieceIcon type="N" color="w" size={36} />
+            </span>
+            <span>{uz.home.searching}</span>
+            <button type="button" className="btn btn-quiet" onClick={cancelOnlineQueue}>
+              {uz.home.cancelSearch}
+            </button>
+          </div>
+        ) : (
+          <>
+            <SegmentedControl
+              label={uz.home.timeControl}
+              options={TIME_CONTROLS.map((tc) => ({ value: tc, label: tc }))}
+              value={timeControl}
+              onChange={setTimeControl}
+            />
+            {reconnecting && <p className="info-strip">{uz.home.offline}</p>}
+            <button type="button" className="choice" onClick={startOnlineQueue} disabled={reconnecting}>
+              <strong>{uz.home.playOnline}</strong>
+              <span>{uz.home.playOnlineDesc}</span>
+            </button>
+            <button
+              type="button"
+              className="choice"
+              onClick={() => void createFriendGame()}
+              disabled={reconnecting}
+            >
+              <strong>{uz.home.playFriend}</strong>
+              <span>{uz.home.playFriendDesc}</span>
+            </button>
+          </>
+        )}
+        <button type="button" className="choice" onClick={() => startLocalGame('local')}>
+          <strong>{uz.home.passAndPlay}</strong>
+          <span>{uz.home.passAndPlayDesc}</span>
+        </button>
+      </section>
+    </div>
+  );
+
+  return (
+    <LazyMotion features={domAnimation} strict>
+      <MotionConfig reducedMotion="user">
+        <div className={activeMode ? 'app-shell in-game' : 'app-shell'}>
+          <main className="app-main">
+            <m.div key={activeMode ? 'game' : tab} {...SCREEN_IN}>
+              {activeMode ? (
+                renderGameView()
+              ) : tab === 'home' ? (
+                renderHome()
+              ) : tab === 'leaderboard' ? (
+                <LeaderboardScreen entries={leaderboard} loading={loadingLb} />
+              ) : tab === 'rules' ? (
+                <RulesScreen onInspectPiece={(p) => setInspectedPiece(p)} />
+              ) : tab === 'profile' ? (
+                <ProfileScreen user={user} games={userGames} />
+              ) : (
+                <SettingsScreen settings={settings} onChange={setSettings} />
+              )}
+            </m.div>
+          </main>
+
+          {!activeMode && (
+            <nav className="app-nav" aria-label="Asosiy menyu">
+              {NAV_ITEMS.map(({ id, icon, label }) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={tab === id ? 'nav-item active' : 'nav-item'}
+                  aria-current={tab === id ? 'page' : undefined}
+                  onClick={() => setTab(id)}
+                >
+                  <Icon name={icon} />
+                  <span>{label}</span>
+                </button>
+              ))}
+            </nav>
+          )}
+
+          <AnimatePresence>
+            {inspectedPiece && (
+              <PieceGuideModal
+                pieceType={inspectedPiece.type}
+                pawnKind={inspectedPiece.pawnKind}
+                onClose={() => setInspectedPiece(null)}
+              />
+            )}
+          </AnimatePresence>
+        </div>
+      </MotionConfig>
+    </LazyMotion>
+  );
+};

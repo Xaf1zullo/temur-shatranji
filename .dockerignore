@@ -1,0 +1,8 @@
+.env
+.git
+backups
+**/node_modules
+**/dist
+**/data
+uzbek-games
+mfp

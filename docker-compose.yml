@@ -1,0 +1,48 @@
+services:
+  server:
+    build: .
+    command: ["node", "server/dist/index.js"]
+    env_file: .env
+    environment:
+      BACKUP_DIR: /app/backups
+    volumes:
+      - temur_data:/app/data
+      - ./backups:/app/backups
+    restart: unless-stopped
+
+  bot:
+    build: .
+    command: ["node", "bot/dist/index.js"]
+    env_file: .env
+    environment:
+      API_BASE_URL: http://server:3001
+    depends_on:
+      - server
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      target: web
+    depends_on:
+      - server
+    restart: unless-stopped
+
+  # The only service open to the internet; gets and renews the HTTPS certificate itself
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      MINI_APP_URL: ${MINI_APP_URL}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on:
+      - web
+    restart: unless-stopped
+
+volumes:
+  caddy_data:
+  temur_data:
