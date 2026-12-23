@@ -6,10 +6,11 @@ Sana: 2026-12-23
 
 | Qism | Holati |
 |---|---|
-| O'yin qoidalari | Ishlaydi: 13 xil dona, qal'a, shoh almashishi, piyoda aylanishi |
+| O'yin qoidalari | Manbalar bilan solishtirildi (2026-12-23), 3 ta xato tuzatildi. Farqlar: `docs/RULES.md`, 6-bo'lim |
 | Botga qarshi | Ishlaydi: 3 daraja, internetsiz ham o'ynaladi |
 | Bitta ekranda ikki kishi | Ishlaydi |
-| Do'st bilan / tasodifiy raqib | Lokal ishlaydi: soat, durang, taslim, ELO |
+| Do'st bilan / tasodifiy raqib | Lokal ishlaydi: soat, durang, taslim, reyting, o'yinga qaytish, "Yana o'ynash" |
+| GitHub'dagi sinov havolasi | Serversiz: faqat botga qarshi va bitta ekranda |
 | Telegram ichida | Sinalmagan: haqiqiy HTTPS manzil kerak |
 | Marketing va PR | Tizim yo'q. Tayyor asoslar: taklif havolasi, reyting jadvali, bot |
 
@@ -28,12 +29,12 @@ Lokal ishga tushirish: `npm run dev`, keyin http://localhost:5173
 
 ### Keyingi navbatda
 
-7. Server yurishni rad etsa yoki amal bajarilmasa, o'yinchi xabar ko'rmaydi.
-8. Onlayn o'yinda raqib yurganda ovoz va tebranish yo'q; olingan donalar ko'rinmaydi.
-9. Onlayn o'yindan chiqib ketgan o'yinchi unga qaytadigan tugma topmaydi, vaqti esa ketaveradi.
-10. Tugagan o'yinlar server xotirasidan o'chirilmaydi, vaqt o'tishi bilan xotira to'ladi.
-11. ELO ni ikkinchi hisob bilan sun'iy oshirish mumkin. Bir xil juftlik uchun kunlik cheklov kerak.
-12. Server qayta ishga tushsa, uch marta takrorlanish hisobi yo'qoladi.
+7. ✅ Amal bajarilmasa yoki aloqa bo'lmasa, o'yinchi xabar ko'radi.
+8. ✅ Onlayn o'yinda olingan donalar ko'rinadi.
+9. ✅ Onlayn o'yindan chiqqan o'yinchiga "O'yinga qaytish" tugmasi chiqadi.
+10. ✅ Tugagan o'yinlar server xotirasidan o'chiriladi.
+11. ✅ Bitta juftlikning kuniga faqat 3 ta o'yini reytingga hisoblanadi.
+12. ✅ Server qayta ishga tushsa, takrorlanish hisobi va olingan donalar tiklanadi.
 
 ## 3. Marketing va PR
 

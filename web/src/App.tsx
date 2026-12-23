@@ -28,6 +28,8 @@ import {
 import { SegmentedControl } from './components/SegmentedControl';
 import { uz } from './i18n';
 import { playSound } from './sound';
+import { hasServer } from './hosting';
+import { oneOf, usePersistentState } from './usePersistentState';
 import {
   buildInviteUrl,
   getDevUserId,
@@ -55,7 +57,18 @@ interface OnlineRoomMeta {
   blackName: string;
   whiteElo?: number;
   blackElo?: number;
+  rated: boolean | null;
 }
+
+/** A running online game the player has stepped out of */
+interface PausedGame {
+  gameId: string;
+  opponent: string;
+  myColor: Color;
+}
+
+const DEFAULT_SETTINGS: AppSettings = { sound: true, haptics: true, showCoords: true };
+const NOTICE_MS = 4000;
 
 const BOT_LEVELS: AiDifficulty[] = ['easy', 'medium', 'hard'];
 const TIME_CONTROLS: TimeControl[] = ['3+2', '5+3', '10+0'];
@@ -67,6 +80,8 @@ const NAV_ITEMS: Array<{ id: TabId; icon: IconName; label: string }> = [
   { id: 'profile', icon: 'profile', label: uz.nav.profile },
   { id: 'settings', icon: 'settings', label: uz.nav.settings },
 ];
+const SERVER_TABS: TabId[] = ['leaderboard', 'profile'];
+const VISIBLE_NAV = NAV_ITEMS.filter(({ id }) => hasServer || !SERVER_TABS.includes(id));
 
 const SCREEN_IN = {
   initial: { opacity: 0 },
@@ -80,6 +95,13 @@ const POP_IN = {
   animate: { opacity: 1, scale: 1 },
   transition: { type: 'spring', stiffness: 420, damping: 26 },
 } as const;
+
+const NOTICE_IN = {
+  initial: { opacity: 0, y: -16 },
+  animate: { opacity: 1, y: 0 },
+  exit: { opacity: 0, y: -16 },
+  transition: { duration: 0.18 },
+};
 
 const scrollToLatestMove = (list: HTMLOListElement | null) => {
   if (list) {
@@ -98,9 +120,12 @@ function formatClock(ms: number): string {
 export const App: React.FC = () => {
   const [tab, setTab] = useState<TabId>('home');
   const [activeMode, setActiveMode] = useState<PlayMode | null>(null);
-  const [timeControl, setTimeControl] = useState<TimeControl>('5+3');
-  const [botDifficulty, setBotDifficulty] = useState<AiDifficulty>('medium');
-  const [botPlayerColor, setBotPlayerColor] = useState<Color>('w');
+  const [timeControl, setTimeControl] = usePersistentState('timeControl', oneOf(TIME_CONTROLS, '5+3'));
+  const [botDifficulty, setBotDifficulty] = usePersistentState('botDifficulty', oneOf(BOT_LEVELS, 'medium'));
+  const [botPlayerColor, setBotPlayerColor] = usePersistentState(
+    'botPlayerColor',
+    oneOf<Color>(['w', 'b'], 'w'),
+  );
   const [botThinking, setBotThinking] = useState(false);
 
   const [game, setGame] = useState<TamerlaneGame>(() => new TamerlaneGame());
@@ -110,11 +135,10 @@ export const App: React.FC = () => {
   const [inspectedPiece, setInspectedPiece] = useState<Piece | null>(null);
   const [resignConfirm, setResignConfirm] = useState(false);
 
-  const [settings, setSettings] = useState<AppSettings>({
-    sound: true,
-    haptics: true,
-    showCoords: true,
-  });
+  const [settings, setSettings] = usePersistentState<AppSettings>('settings', (stored) => ({
+    ...DEFAULT_SETTINGS,
+    ...(stored as Partial<AppSettings> | null),
+  }));
 
   // Online / Telegram state
   const [user, setUser] = useState<UserProfile | null>(null);
@@ -125,11 +149,19 @@ export const App: React.FC = () => {
   const [onlineRoom, setOnlineRoom] = useState<OnlineRoomMeta | null>(null);
   const [inviteCopied, setInviteCopied] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
+  const [pausedGame, setPausedGame] = useState<PausedGame | null>(null);
+  const [rematch, setRematch] = useState<{ by: Color } | 'unavailable' | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [botUsername, setBotUsername] = useState<string | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   // Id of the online game on screen; a ref so WebSocket callbacks always see the current value
   const activeGameIdRef = useRef<string | null>(null);
+  // What was last heard of the online game, to notice a new move or the end of the game
+  const heardRef = useRef<{ gameId: string; moves: number; status: string } | null>(null);
+  const feedbackRef = useRef<(next: GameState, isCapture: boolean) => void>(() => {});
+  const userIdRef = useRef<string | null>(null);
+  const exitGameRef = useRef(() => {});
   const workerRef = useRef<Worker | null>(null);
   const aiReqIdRef = useRef(0);
   const [clockDisplay, setClockDisplay] = useState<{ w: number; b: number }>({ w: 300_000, b: 300_000 });
@@ -161,9 +193,27 @@ export const App: React.FC = () => {
     }
   };
 
+  /** Sends to the server, or tells the player that it cannot be done right now */
+  const sendWs = (message: { type: string; [key: string]: unknown }): boolean => {
+    const ws = wsRef.current;
+    if (ws?.readyState !== WebSocket.OPEN) {
+      setNotice(uz.game.notConnected);
+      return false;
+    }
+    ws.send(JSON.stringify(message));
+    return true;
+  };
+
+  useEffect(() => {
+    if (!notice) return;
+    const id = window.setTimeout(() => setNotice(null), NOTICE_MS);
+    return () => clearTimeout(id);
+  }, [notice]);
+
   // Init Telegram WebApp & Authenticate
   useEffect(() => {
     initTelegramWebApp();
+    if (!hasServer) return;
     const fetchAuth = async () => {
       try {
         const res = await fetch('/api/me', { headers: authHeaders() });
@@ -188,7 +238,7 @@ export const App: React.FC = () => {
     const tg = getTelegramWebApp();
     if (!tg?.BackButton) return;
     if (activeMode) {
-      const onBack = () => exitGame();
+      const onBack = () => exitGameRef.current();
       tg.BackButton.show();
       tg.BackButton.onClick(onBack);
       return () => {
@@ -201,6 +251,7 @@ export const App: React.FC = () => {
 
   // Connect WebSocket with automatic reconnect
   useEffect(() => {
+    if (!hasServer) return;
     let closedByEffect = false;
     let retryTimer: number | null = null;
 
@@ -224,12 +275,18 @@ export const App: React.FC = () => {
         try {
           const msg = JSON.parse(String(ev.data)) as Record<string, unknown>;
           if (msg.type === 'auth:ok') {
-            setUser(msg.user as UserProfile);
+            const me = msg.user as UserProfile;
+            userIdRef.current = me.id;
+            setUser(me);
           } else if (msg.type === 'matchmaking:matched') {
             const gameId = String(msg.gameId);
             const myColor = msg.color as Color;
             setSearchingOnline(false);
+            const previous = activeGameIdRef.current;
+            if (previous) ws.send(JSON.stringify({ type: 'game:leave', gameId: previous }));
             setActiveMode('online');
+            setRematch(null);
+            setResignConfirm(false);
             setFlipped(myColor === 'b');
             subscribeToGame(gameId);
           } else if (msg.type === 'game:state') {
@@ -244,6 +301,8 @@ export const App: React.FC = () => {
               blackMs: number;
               lastTickAt: number;
               drawOfferBy: Color | null;
+              rated?: boolean | null;
+              captured?: { w: Piece[]; b: Piece[] };
               whitePlayer: { id: string; firstName: string; elo: number } | null;
               blackPlayer: { id: string; firstName: string; elo: number } | null;
               moveHistory: Array<{
@@ -256,13 +315,27 @@ export const App: React.FC = () => {
               }>;
             };
 
-            // Ignore updates for a game the player has already left
-            if (roomState.gameId !== activeGameIdRef.current) return;
+            // A game that is not on screen: offer the way back while it is running
+            if (roomState.gameId !== activeGameIdRef.current) {
+              const myId = userIdRef.current;
+              const myColor = roomState.whitePlayer?.id === myId ? 'w' : 'b';
+              const opponent = myColor === 'w' ? roomState.blackPlayer : roomState.whitePlayer;
+              const isMine = myId !== null && [roomState.whitePlayer?.id, roomState.blackPlayer?.id].includes(myId);
+              if (isMine && roomState.status === 'active') {
+                setPausedGame({ gameId: roomState.gameId, opponent: opponent?.firstName ?? '', myColor });
+              } else {
+                setPausedGame((prev) => (prev?.gameId === roomState.gameId ? null : prev));
+              }
+              return;
+            }
+            setPausedGame((prev) => (prev?.gameId === roomState.gameId ? null : prev));
 
             const synced = TamerlaneGame.fromFEN(roomState.fen);
             const gs = synced.getState();
             gs.status = (roomState.status === 'waiting' ? 'active' : roomState.status) as GameState['status'];
             gs.winner = roomState.winner;
+            gs.capturedByWhite = roomState.captured?.w ?? [];
+            gs.capturedByBlack = roomState.captured?.b ?? [];
             gs.moveHistory = roomState.moveHistory.map((m) => ({
               move: {
                 from: m.from,
@@ -280,6 +353,9 @@ export const App: React.FC = () => {
             setGameTick((t) => t + 1);
             const last = roomState.moveHistory[roomState.moveHistory.length - 1];
             setLastMove(last ? { from: last.from, to: last.to } : null);
+            const heard = heardRef.current;
+            const moves = roomState.moveHistory.length;
+            heardRef.current = { gameId: roomState.gameId, moves, status: roomState.status };
 
             setUser((prevUser) => {
               const myColor: Color | null =
@@ -302,15 +378,40 @@ export const App: React.FC = () => {
                 blackName: roomState.blackPlayer?.firstName ?? uz.game.black,
                 whiteElo: roomState.whitePlayer?.elo,
                 blackElo: roomState.blackPlayer?.elo,
+                rated: roomState.rated ?? null,
               });
               setClockDisplay({ w: roomState.whiteMs, b: roomState.blackMs });
               return prevUser;
             });
+
+            if (
+              heard?.gameId === roomState.gameId &&
+              (moves > heard.moves || heard.status !== roomState.status)
+            ) {
+              feedbackRef.current(gs, Boolean(last?.notation.includes('x')));
+            }
           } else if (msg.type === 'game:draw_offered') {
             const by = msg.by as Color;
             setOnlineRoom((prev) => (prev ? { ...prev, drawOfferBy: by } : prev));
           } else if (msg.type === 'game:draw_declined') {
-            setOnlineRoom((prev) => (prev ? { ...prev, drawOfferBy: null } : prev));
+            setOnlineRoom((prev) => {
+              if (prev?.drawOfferBy && prev.drawOfferBy === prev.myColor) setNotice(uz.game.drawDeclined);
+              return prev ? { ...prev, drawOfferBy: null } : prev;
+            });
+          } else if (msg.type === 'game:rematch_offered' && msg.gameId === activeGameIdRef.current) {
+            setRematch({ by: msg.by as Color });
+          } else if (msg.type === 'game:rematch_unavailable' && msg.gameId === activeGameIdRef.current) {
+            setRematch('unavailable');
+          } else if (msg.type === 'error') {
+            if (msg.code === 'OPPONENT_LEFT') {
+              setRematch('unavailable');
+              return;
+            }
+            if (msg.code !== 'ACTION_FAILED') return;
+            setNotice(uz.game.actionFailed);
+            // Show the position the server holds, in case this screen is behind
+            const shown = heardRef.current?.gameId;
+            if (shown && shown === activeGameIdRef.current) subscribeToGame(shown);
           }
         } catch {
           // ignore malformed WS messages
@@ -335,7 +436,7 @@ export const App: React.FC = () => {
   // Handle startapp=game_<id> deep link
   useEffect(() => {
     const startParam = getStartParam();
-    if (startParam && startParam.startsWith('game_')) {
+    if (hasServer && startParam && startParam.startsWith('game_')) {
       const gameId = startParam.slice('game_'.length);
       if (gameId) {
         void joinFriendGame(gameId);
@@ -413,17 +514,24 @@ export const App: React.FC = () => {
         .catch(() => {})
         .finally(() => setLoadingLb(false));
     } else if (tab === 'profile' && user) {
+      fetch('/api/me', { headers: authHeaders() })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d: { user?: UserProfile } | null) => d?.user && setUser(d.user))
+        .catch(() => {});
       fetch(`/api/users/${user.id}/games`)
         .then((r) => r.json())
         .then((d: { games?: GameHistoryItem[] }) => setUserGames(d.games ?? []))
         .catch(() => {});
     }
-  }, [tab, user]);
+  }, [tab, user?.id]);
 
   const triggerMoveFeedback = (nextState: GameState, isCapture: boolean) => {
     if (nextState.status !== 'active') {
-      playSound(settings.sound, 'end');
-      hapticNotify(settings.haptics, 'success');
+      const myColor =
+        activeMode === 'bot' ? botPlayerColor : activeMode === 'local' ? null : (onlineRoom?.myColor ?? null);
+      const lost = nextState.winner !== null && myColor !== null && nextState.winner !== myColor;
+      playSound(settings.sound, nextState.winner === null ? 'draw' : lost ? 'lose' : 'win');
+      hapticNotify(settings.haptics, lost ? 'warning' : 'success');
     } else if (nextState.inCheck) {
       playSound(settings.sound, 'check');
       hapticNotify(settings.haptics, 'warning');
@@ -436,19 +544,18 @@ export const App: React.FC = () => {
     }
   };
 
+  feedbackRef.current = triggerMoveFeedback;
+
   const handleBoardMove = (move: Move) => {
     if (activeMode === 'online' || activeMode === 'friend') {
       if (!onlineRoom) return;
-      wsRef.current?.send(
-        JSON.stringify({
-          type: 'game:move',
-          gameId: onlineRoom.gameId,
-          from: move.from,
-          to: move.to,
-          kind: move.kind,
-        }),
-      );
-      hapticImpact(settings.haptics, 'light');
+      sendWs({
+        type: 'game:move',
+        gameId: onlineRoom.gameId,
+        from: move.from,
+        to: move.to,
+        kind: move.kind,
+      });
       return;
     }
 
@@ -468,17 +575,16 @@ export const App: React.FC = () => {
     setResignConfirm(false);
     setActiveMode(mode);
     setFlipped(mode === 'bot' && botPlayerColor === 'b');
+    playSound(settings.sound, 'start');
   };
 
   const startOnlineQueue = () => {
-    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
-    setSearchingOnline(true);
-    wsRef.current.send(JSON.stringify({ type: 'queue:join', timeControl }));
+    if (sendWs({ type: 'queue:join', timeControl })) setSearchingOnline(true);
   };
 
   const cancelOnlineQueue = () => {
     setSearchingOnline(false);
-    wsRef.current?.send(JSON.stringify({ type: 'queue:leave' }));
+    sendWs({ type: 'queue:leave' });
   };
 
   const createFriendGame = async () => {
@@ -486,8 +592,11 @@ export const App: React.FC = () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...authHeaders() },
       body: JSON.stringify({ timeControl, color: 'w' }),
-    });
-    if (!res.ok) return;
+    }).catch(() => null);
+    if (!res?.ok) {
+      setNotice(uz.game.notConnected);
+      return;
+    }
     const { game: created } = (await res.json()) as { game: { gameId: string } };
     setActiveMode('friend');
     setFlipped(false);
@@ -498,19 +607,38 @@ export const App: React.FC = () => {
     const res = await fetch(`/api/games/${gameId}/join`, {
       method: 'POST',
       headers: authHeaders(),
-    });
-    if (!res.ok) return;
+    }).catch(() => null);
+    if (!res?.ok) {
+      setNotice(res?.status === 404 ? uz.game.gameNotFound : uz.game.notConnected);
+      return;
+    }
     setActiveMode('friend');
     subscribeToGame(gameId);
   };
 
+  const resumeGame = ({ gameId, myColor }: PausedGame) => {
+    setPausedGame(null);
+    setActiveMode('online');
+    setFlipped(myColor === 'b');
+    subscribeToGame(gameId);
+  };
+
   const exitGame = () => {
+    if (onlineRoom?.status === 'active' && onlineRoom.myColor) {
+      const { gameId, myColor, whiteName, blackName } = onlineRoom;
+      setPausedGame({ gameId, myColor, opponent: myColor === 'w' ? blackName : whiteName });
+    } else if (onlineRoom && onlineRoom.status !== 'waiting' && wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'game:leave', gameId: onlineRoom.gameId }));
+    }
+    setRematch(null);
     setActiveMode(null);
     activeGameIdRef.current = null;
     setOnlineRoom(null);
     setResignConfirm(false);
     setBotThinking(false);
   };
+
+  exitGameRef.current = exitGame;
 
   const renderEndBanner = () => {
     const status = onlineRoom?.status === 'waiting' ? 'waiting' : state.status;
@@ -524,14 +652,35 @@ export const App: React.FC = () => {
           ? uz.game.winnerBlack
           : uz.game.drawResult;
 
+    const canRematch = onlineRoom?.myColor && rematch !== 'unavailable';
+    const offeredByMe = rematch !== null && rematch !== 'unavailable' && rematch.by === onlineRoom?.myColor;
+    const rematchText =
+      rematch === 'unavailable'
+        ? uz.game.opponentLeft
+        : rematch && !offeredByMe
+          ? uz.game.rematchOffered
+          : null;
+
     return (
       <m.div className="end-banner" role="status" {...POP_IN}>
         <strong>{winnerLabel}</strong>
         <span>{statusLabel}</span>
+        {onlineRoom?.rated === false && <span>{uz.game.unrated}</span>}
+        {rematchText && <span>{rematchText}</span>}
         <div className="button-row">
           {(activeMode === 'bot' || activeMode === 'local') && (
             <button type="button" className="btn btn-gold" onClick={() => startLocalGame(activeMode)}>
               {uz.game.newGame}
+            </button>
+          )}
+          {canRematch && (
+            <button
+              type="button"
+              className="btn btn-gold"
+              disabled={offeredByMe}
+              onClick={() => sendWs({ type: 'game:rematch', gameId: onlineRoom.gameId })}
+            >
+              {offeredByMe ? uz.game.rematchWaiting : rematch ? uz.game.rematchAccept : uz.game.rematch}
             </button>
           )}
           <button type="button" className="btn btn-on-dark" onClick={exitGame}>
@@ -589,7 +738,8 @@ export const App: React.FC = () => {
       !isWaiting &&
       state.status === 'active' &&
       !botThinking &&
-      (!playerColor || playerColor === state.turn);
+      // Someone else's online game can only be watched
+      (playerColor ? playerColor === state.turn : !isRemote);
 
     const statusText = isWaiting
       ? uz.game.waitingOpponent
@@ -692,22 +842,14 @@ export const App: React.FC = () => {
                 <button
                   type="button"
                   className="btn btn-primary"
-                  onClick={() =>
-                    wsRef.current?.send(
-                      JSON.stringify({ type: 'game:draw_respond', gameId: onlineRoom.gameId, accept: true }),
-                    )
-                  }
+                  onClick={() => sendWs({ type: 'game:draw_respond', gameId: onlineRoom.gameId, accept: true })}
                 >
                   {uz.game.acceptDraw}
                 </button>
                 <button
                   type="button"
                   className="btn btn-quiet"
-                  onClick={() =>
-                    wsRef.current?.send(
-                      JSON.stringify({ type: 'game:draw_respond', gameId: onlineRoom.gameId, accept: false }),
-                    )
-                  }
+                  onClick={() => sendWs({ type: 'game:draw_respond', gameId: onlineRoom.gameId, accept: false })}
                 >
                   {uz.game.declineDraw}
                 </button>
@@ -725,7 +867,7 @@ export const App: React.FC = () => {
                   onClick={() => {
                     setResignConfirm(false);
                     if (onlineRoom) {
-                      wsRef.current?.send(JSON.stringify({ type: 'game:resign', gameId: onlineRoom.gameId }));
+                      sendWs({ type: 'game:resign', gameId: onlineRoom.gameId });
                     }
                   }}
                 >
@@ -757,17 +899,15 @@ export const App: React.FC = () => {
                   {uz.game.undo}
                 </button>
               )}
-              {isRemote && state.status === 'active' && !isWaiting && (
+              {isRemote && playerColor && state.status === 'active' && !isWaiting && (
                 <>
                   <button
                     type="button"
                     className="btn btn-quiet"
-                    onClick={() =>
-                      onlineRoom &&
-                      wsRef.current?.send(JSON.stringify({ type: 'game:draw_offer', gameId: onlineRoom.gameId }))
-                    }
+                    disabled={Boolean(onlineRoom?.drawOfferBy)}
+                    onClick={() => onlineRoom && sendWs({ type: 'game:draw_offer', gameId: onlineRoom.gameId })}
                   >
-                    {uz.game.offerDraw}
+                    {onlineRoom?.drawOfferBy === playerColor ? uz.game.drawSent : uz.game.offerDraw}
                   </button>
                   <button type="button" className="btn btn-quiet" onClick={() => setResignConfirm(true)}>
                     <Icon name="flag" size={18} />
@@ -801,6 +941,15 @@ export const App: React.FC = () => {
     <div className="home">
       <HomeHero />
 
+      {pausedGame && (
+        <m.section className="resume-strip" {...POP_IN}>
+          <p>{uz.home.resumeText.replace('{name}', pausedGame.opponent)}</p>
+          <button type="button" className="btn btn-primary" onClick={() => resumeGame(pausedGame)}>
+            {uz.home.resume}
+          </button>
+        </m.section>
+      )}
+
       <section className="panel home-bot">
         <h2 className="panel-title">{uz.home.playBot}</h2>
         <SegmentedControl
@@ -825,7 +974,7 @@ export const App: React.FC = () => {
 
       <section className="panel home-people">
         <h2 className="panel-title">{uz.home.playPeople}</h2>
-        {searchingOnline ? (
+        {!hasServer ? null : searchingOnline ? (
           <div className="searching" role="status">
             <span className="searching-mark" aria-hidden="true">
               <PieceIcon type="N" color="w" size={36} />
@@ -891,7 +1040,7 @@ export const App: React.FC = () => {
 
           {!activeMode && (
             <nav className="app-nav" aria-label="Asosiy menyu">
-              {NAV_ITEMS.map(({ id, icon, label }) => (
+              {VISIBLE_NAV.map(({ id, icon, label }) => (
                 <button
                   key={id}
                   type="button"
@@ -905,6 +1054,14 @@ export const App: React.FC = () => {
               ))}
             </nav>
           )}
+
+          <AnimatePresence>
+            {notice && (
+              <m.div className="notice" role="alert" {...NOTICE_IN}>
+                {notice}
+              </m.div>
+            )}
+          </AnimatePresence>
 
           <AnimatePresence>
             {inspectedPiece && (

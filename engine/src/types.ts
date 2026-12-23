@@ -121,6 +121,7 @@ export type MoveKind =
   | 'promotion'
   | 'king_swap'
   | 'citadel_enter'
+  | 'citadel_exchange'
   | 'pawn_of_pawns_rest'
   | 'pawn_of_pawns_jump'
   | 'pawn_of_pawns_teleport';
@@ -131,9 +132,12 @@ export interface Move {
   kind: MoveKind;
   captured?: Piece;
   promotionTo?: PromotablePieceType;
-  /** For king_swap, the piece at `to` that swaps places with the King at `from`. */
+  /** For king_swap and citadel_exchange, the friendly piece at `to` whose square the King takes. */
   swappedPiece?: Piece;
-  /** For pawn_of_pawns_teleport, the far-rank square stepped onto before teleporting to `to`. */
+  /**
+   * For pawn_of_pawns_teleport, the far-rank square stepped onto before teleporting to `to`.
+   * For citadel_exchange, the citadel that the Prince or Adventitious King at `to` is sent to.
+   */
   via?: SquareId;
   notation: string;
 }
@@ -162,6 +166,8 @@ export interface GameSnapshot {
   board: Map<SquareId, Piece>;
   turn: Color;
   kingSwapUsed: { w: boolean; b: boolean };
+  /** Whether each side has used its one exchange in the opponent's citadel */
+  citadelExchangeUsed: { w: boolean; b: boolean };
   halfMoveClock: number;
   fullMoveNumber: number;
   positionCounts: Map<string, number>;

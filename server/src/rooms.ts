@@ -4,7 +4,9 @@ import {
   TamerlaneGame,
   type Color,
   type GameStatus,
+  type Move,
   type MoveRecord,
+  type Piece,
   type RuleSet,
   type SquareId,
 } from '@temur/engine';
@@ -34,6 +36,9 @@ export interface SerializedRoomState {
   whitePlayer: SerializedPlayerInfo | null;
   blackPlayer: SerializedPlayerInfo | null;
   drawOfferBy: Color | null;
+  /** Set once the game is over: whether it changed the players' ratings */
+  rated: boolean | null;
+  captured: { w: Piece[]; b: Piece[] };
   kingSwapUsed: { w: boolean; b: boolean };
   moveHistory: Array<{
     from: string;
@@ -55,6 +60,8 @@ interface ActiveRoom {
   blackMs: number;
   lastTickAt: number;
   drawOfferBy: Color | null;
+  rated: boolean | null;
+  rematchBy: Color | null;
   sockets: Map<string, Set<WebSocket>>; // userId -> sockets
   abandonmentTimers: Map<string, NodeJS.Timeout>;
 }
@@ -64,6 +71,32 @@ interface QueueEntry {
   elo: number;
   timeControl: TimeControl;
   joinedAt: number;
+}
+
+function replay(
+  moves: SerializedRoomState['moveHistory'],
+  expectedFen: string,
+  rules: RuleSet,
+): TamerlaneGame | null {
+  try {
+    const game = new TamerlaneGame(rules);
+    for (const m of moves) {
+      game.makeMove({ from: m.from, to: m.to, kind: m.kind as MoveRecord['move']['kind'] } as Move);
+    }
+    return game.toFEN() === expectedFen ? game : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A refused action that the player should be told about in its own words */
+export class RoomError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
 }
 
 export class GameRoomManager {
@@ -83,6 +116,8 @@ export class GameRoomManager {
   ) {
     this.abandonmentTimeoutMs = options.abandonmentTimeoutMs ?? 60_000;
     const clockTickMs = options.clockTickMs ?? 1_000;
+    // Games interrupted by a restart go on, with their clocks running again
+    for (const id of this.db.getActiveGameIds()) this.loadOrGetRoom(id);
     this.clockInterval = setInterval(() => this.sweepClocks(), clockTickMs);
   }
 
@@ -103,6 +138,13 @@ export class GameRoomManager {
       this.userSockets.set(userId, set);
     }
     set.add(ws);
+
+    // Tell a player who comes back about the game still waiting for them
+    for (const room of this.rooms.values()) {
+      if (room.row.status === 'active' && this.getPlayerColor(room, userId)) {
+        ws.send(JSON.stringify({ type: 'game:state', state: this.serializeRoom(room) }));
+      }
+    }
   }
 
   unregisterSocket(userId: string, ws: WebSocket): void {
@@ -115,16 +157,74 @@ export class GameRoomManager {
       }
     }
 
-    for (const room of this.rooms.values()) {
-      const roomSockets = room.sockets.get(userId);
-      if (roomSockets) {
-        roomSockets.delete(ws);
-        if (roomSockets.size === 0) {
-          room.sockets.delete(userId);
-          this.scheduleAbandonment(room, userId);
-        }
-      }
+    for (const room of this.rooms.values()) this.removeFromRoom(room, userId, ws);
+  }
+
+  private removeFromRoom(room: ActiveRoom, userId: string, ws: WebSocket): void {
+    const roomSockets = room.sockets.get(userId);
+    if (!roomSockets?.delete(ws) || roomSockets.size > 0) return;
+    room.sockets.delete(userId);
+
+    if (this.isFinished(room) && this.getPlayerColor(room, userId)) {
+      room.rematchBy = null;
+      this.broadcastRoom(room, { type: 'game:rematch_unavailable', gameId: room.gameId });
     }
+    this.scheduleAbandonment(room, userId);
+    this.dropIfUnused(room);
+  }
+
+  private isFinished(room: ActiveRoom): boolean {
+    return room.row.status !== 'waiting' && room.row.status !== 'active';
+  }
+
+  /** Only a running game needs memory without anyone watching; the rest is in the database */
+  private dropIfUnused(room: ActiveRoom): void {
+    if (room.sockets.size === 0 && room.row.status !== 'active') this.rooms.delete(room.gameId);
+  }
+
+  /** A player closes a finished game */
+  leaveRoom(gameId: string, userId: string, ws: WebSocket): void {
+    const room = this.rooms.get(gameId);
+    if (room && this.isFinished(room)) this.removeFromRoom(room, userId, ws);
+  }
+
+  /** Starts a new game with colours swapped once both players have asked for it */
+  handleRematch(gameId: string, userId: string): void {
+    const room = this.loadOrGetRoom(gameId);
+    if (!room) throw new Error('Game not found');
+    const color = this.getPlayerColor(room, userId);
+    if (!color) throw new Error('Not a player in this game');
+    if (!this.isFinished(room)) throw new Error('Game is not finished');
+
+    const { whiteId, blackId, timeControl } = room.row;
+    const opponentId = color === 'w' ? blackId : whiteId;
+    if (!whiteId || !blackId || !opponentId || !room.sockets.has(opponentId)) {
+      throw new RoomError('OPPONENT_LEFT', 'The opponent has left');
+    }
+
+    if (room.rematchBy && room.rematchBy !== color) {
+      room.rematchBy = null;
+      this.startMatch(blackId, whiteId, timeControl);
+      return;
+    }
+    room.rematchBy = color;
+    this.broadcastRoom(room, { type: 'game:rematch_offered', gameId, by: color });
+  }
+
+  private startMatch(whiteId: string, blackId: string, timeControl: TimeControl): string {
+    const game = new TamerlaneGame();
+    const row = this.db.createGame({
+      whiteId,
+      blackId,
+      timeControl,
+      fen: game.toFEN(),
+      rules: game.getState().rules,
+      status: 'active',
+    });
+    this.loadOrGetRoom(row.id);
+    this.sendToUser(whiteId, { type: 'matchmaking:matched', gameId: row.id, color: 'w' });
+    this.sendToUser(blackId, { type: 'matchmaking:matched', gameId: row.id, color: 'b' });
+    return row.id;
   }
 
   private sendToUser(userId: string, payload: unknown): void {
@@ -139,8 +239,10 @@ export class GameRoomManager {
   private broadcastRoom(room: ActiveRoom, payload: unknown): void {
     const msg = JSON.stringify(payload);
     const sent = new Set<WebSocket>();
-    for (const set of room.sockets.values()) {
-      for (const ws of set) {
+    // Both players hear about their game even while looking at another screen
+    const players = [room.row.whiteId, room.row.blackId].map((id) => id && this.userSockets.get(id));
+    for (const set of [...room.sockets.values(), ...players]) {
+      for (const ws of set || []) {
         if (ws.readyState === 1 && !sent.has(ws)) {
           sent.add(ws);
           ws.send(msg);
@@ -157,9 +259,10 @@ export class GameRoomManager {
     if (!row) return null;
 
     const rules = { ...DEFAULT_RULESET, ...(JSON.parse(row.rulesJson) as Partial<RuleSet>) };
-    const game = TamerlaneGame.fromFEN(row.fen, rules);
     const savedMoves = JSON.parse(row.movesJson) as SerializedRoomState['moveHistory'];
-    // Restore moveHistory summaries for UI display
+    // Replaying brings back repetitions and captures; a game it cannot follow (saved under
+    // older rules) continues from its last position
+    const game = replay(savedMoves, row.fen, rules) ?? TamerlaneGame.fromFEN(row.fen, rules);
     if (savedMoves.length > 0 && game.getState().moveHistory.length === 0) {
       const internal = game.getState();
       internal.moveHistory = savedMoves.map(
@@ -193,6 +296,8 @@ export class GameRoomManager {
       blackMs: row.blackMs,
       lastTickAt: Date.now(),
       drawOfferBy: null,
+      rated: null,
+      rematchBy: null,
       sockets: new Map(),
       abandonmentTimers: new Map(),
     };
@@ -240,6 +345,8 @@ export class GameRoomManager {
       whitePlayer: this.toPlayerInfo(whiteUser),
       blackPlayer: this.toPlayerInfo(blackUser),
       drawOfferBy: room.drawOfferBy,
+      rated: room.rated,
+      captured: { w: gs.capturedByWhite, b: gs.capturedByBlack },
       kingSwapUsed: { ...gs.kingSwapUsed },
       moveHistory: gs.moveHistory.map((m) => ({
         from: m.move.from,
@@ -445,20 +552,7 @@ export class GameRoomManager {
         const whiteId = whiteFirst ? user.id : opponent.userId;
         const blackId = whiteFirst ? opponent.userId : user.id;
 
-        const game = new TamerlaneGame();
-        const row = this.db.createGame({
-          whiteId,
-          blackId,
-          timeControl,
-          fen: game.toFEN(),
-          rules: game.getState().rules,
-          status: 'active',
-        });
-        this.loadOrGetRoom(row.id);
-
-        this.sendToUser(whiteId, { type: 'matchmaking:matched', gameId: row.id, color: 'w' });
-        this.sendToUser(blackId, { type: 'matchmaking:matched', gameId: row.id, color: 'b' });
-        return { matchedGameId: row.id };
+        return { matchedGameId: this.startMatch(whiteId, blackId, timeControl) };
       }
     }
 
@@ -498,9 +592,10 @@ export class GameRoomManager {
   private sweepClocks(): void {
     const now = Date.now();
     for (const room of this.rooms.values()) {
+      this.dropIfUnused(room);
       const gs = room.game.getState();
       if (room.row.status !== 'active' || gs.status !== 'active') continue;
-      if (gs.moveHistory.length === 0) continue;
+      // The clock shows no countdown before the first move, but a game nobody starts ends too
 
       const elapsed = Math.max(0, now - room.lastTickAt);
       if (gs.turn === 'w' && room.whiteMs - elapsed <= 0) {
@@ -533,7 +628,7 @@ export class GameRoomManager {
     room.row.winnerColor = winner;
 
     const serialized = this.serializeRoom(room);
-    const { whiteElo, blackElo } = this.db.finishGameAndUpdateElo({
+    const { rated, whiteElo, blackElo } = this.db.finishGameAndUpdateElo({
       gameId: room.gameId,
       status,
       winnerColor: winner,
@@ -543,7 +638,10 @@ export class GameRoomManager {
       blackMs: room.blackMs,
     });
 
-    this.broadcastRoom(room, { type: 'game:state', state: serialized });
+    // Again, now with the new ratings
+    room.rated = rated;
+    const final = this.serializeRoom(room);
+    this.broadcastRoom(room, { type: 'game:state', state: final });
     this.broadcastRoom(room, {
       type: 'game:ended',
       status,
@@ -551,6 +649,6 @@ export class GameRoomManager {
       whiteElo,
       blackElo,
     });
-    return serialized;
+    return final;
   }
 }

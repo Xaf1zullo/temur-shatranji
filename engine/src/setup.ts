@@ -57,6 +57,25 @@ export function cloneBoard(board: Map<SquareId, Piece>): Map<SquareId, Piece> {
   return next;
 }
 
+type ArrayEntry = PieceType | PawnKind | null;
+
+const MASCULINE_ARRAY: ArrayEntry[][] = [
+  ['E', null, 'C', null, 'D', null, 'D', null, 'C', null, 'E'],
+  ['R', 'N', 'T', 'Z', 'G', 'K', 'V', 'Z', 'T', 'N', 'R'],
+  [...WHITE_PAWN_ORDER],
+];
+
+/** The King's group stands one rank lower, with the King's pawn directly in front of him */
+const FEMININE_ARRAY: ArrayEntry[][] = [
+  ['E', null, 'C', null, 'G', 'K', 'V', null, 'C', null, 'E'],
+  ['R', 'N', 'T', 'Z', 'D', 'PK', 'D', 'Z', 'T', 'N', 'R'],
+  WHITE_PAWN_ORDER.map((kind) => (kind === 'PK' ? null : kind)),
+];
+
+function isPawnKind(entry: PieceType | PawnKind): entry is PawnKind {
+  return (WHITE_PAWN_ORDER as readonly string[]).includes(entry);
+}
+
 export function createInitialBoard(rules: RuleSet = DEFAULT_RULESET): Map<SquareId, Piece> {
   const board = new Map<SquareId, Piece>();
   let seq = 1;
@@ -75,40 +94,16 @@ export function createInitialBoard(rules: RuleSet = DEFAULT_RULESET): Map<Square
     return { id, color, type };
   };
 
-  // Rank 1 (White) and Rank 10 (Black): a, c, e, g, i, k
-  const rank1Types: Array<[number, PieceType]> = [
-    [0, 'E'],
-    [2, 'C'],
-    [4, 'D'],
-    [6, 'D'],
-    [8, 'C'],
-    [10, 'E'],
-  ];
-  for (const [file, type] of rank1Types) {
-    board.set(coordToSquareId({ file, rank: 0 }), makePiece('w', type));
-    board.set(coordToSquareId({ file, rank: 9 }), makePiece('b', type));
-  }
-
-  // Rank 2 (White) and Rank 9 (Black)
-  const whiteRank2: PieceType[] =
-    rules.startingArray === 'feminine'
-      ? ['R', 'N', 'T', 'Z', 'V', 'K', 'G', 'Z', 'T', 'N', 'R']
-      : ['R', 'N', 'T', 'Z', 'G', 'K', 'V', 'Z', 'T', 'N', 'R'];
-
-  // 180-degree rotational symmetry for Black on Rank 9
-  const blackRank9 = [...whiteRank2].reverse();
-
-  for (let file = 0; file < 11; file++) {
-    board.set(coordToSquareId({ file, rank: 1 }), makePiece('w', whiteRank2[file]!));
-    board.set(coordToSquareId({ file, rank: 8 }), makePiece('b', blackRank9[file]!));
-  }
-
-  // Rank 3 (White pawns) and Rank 8 (Black pawns, rotated 180 degrees)
-  const blackPawns = [...WHITE_PAWN_ORDER].reverse();
-  for (let file = 0; file < 11; file++) {
-    board.set(coordToSquareId({ file, rank: 2 }), makePiece('w', 'P', WHITE_PAWN_ORDER[file]!));
-    board.set(coordToSquareId({ file, rank: 7 }), makePiece('b', 'P', blackPawns[file]!));
-  }
+  // White's three ranks from a to k; Black's are the same turned by 180 degrees
+  const ranks = rules.startingArray === 'feminine' ? FEMININE_ARRAY : MASCULINE_ARRAY;
+  ranks.forEach((row, rank) => {
+    row.forEach((entry, file) => {
+      if (!entry) return;
+      const [type, pawnKind]: [PieceType, PawnKind?] = isPawnKind(entry) ? ['P', entry] : [entry];
+      board.set(coordToSquareId({ file, rank }), makePiece('w', type, pawnKind));
+      board.set(coordToSquareId({ file: 10 - file, rank: 9 - rank }), makePiece('b', type, pawnKind));
+    });
+  });
 
   return board;
 }
@@ -121,6 +116,9 @@ export function createSnapshot(
     board: cloneBoard(board),
     turn: overrides.turn ?? 'w',
     kingSwapUsed: overrides.kingSwapUsed ? { ...overrides.kingSwapUsed } : { w: false, b: false },
+    citadelExchangeUsed: overrides.citadelExchangeUsed
+      ? { ...overrides.citadelExchangeUsed }
+      : { w: false, b: false },
     halfMoveClock: overrides.halfMoveClock ?? 0,
     fullMoveNumber: overrides.fullMoveNumber ?? 1,
     positionCounts: overrides.positionCounts

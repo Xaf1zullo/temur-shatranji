@@ -122,12 +122,17 @@ describe('Initial Board Setup (Masculine & Feminine)', () => {
     expect(piece?.pawnKind).toBe(pawnKind);
   });
 
-  it('feminine array swaps Ferz and Vizier on ranks 2 and 9', () => {
-    const state = createInitialGameState({ startingArray: 'feminine' });
-    expect(state.board.get('e2')?.type).toBe('V');
-    expect(state.board.get('g2')?.type).toBe('G');
-    expect(state.board.get('e9')?.type).toBe('G');
-    expect(state.board.get('g9')?.type).toBe('V');
+  it('feminine array puts the royal group on the first rank, its pawn in front of the King', () => {
+    const { board } = createInitialGameState({ startingArray: 'feminine' });
+    const row = (rank: number) => [...'abcdefghijk'].map((f) => board.get(`${f}${rank}`)?.type ?? '.').join('');
+    expect(row(1)).toBe('E.C.GKV.C.E');
+    expect(row(2)).toBe('RNTZDPDZTNR');
+    expect(row(3)).toBe('PPPPP.PPPPP');
+    expect(row(10)).toBe('E.C.VKG.C.E');
+    expect(board.get('f2')?.pawnKind).toBe('PK');
+    expect(board.get('f9')?.pawnKind).toBe('PK');
+    expect(board.get('f9')?.color).toBe('b');
+    expect(board.size).toBe(56);
   });
 });
 

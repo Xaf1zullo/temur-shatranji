@@ -191,7 +191,7 @@ export const BoardView: React.FC<BoardViewProps> = ({
       isLast && 'cell-last',
       selectedSq === sq && 'cell-selected',
       isChecked && 'cell-check',
-      target && (target.kind === 'king_swap' ? 'cell-target cell-swap' : 'cell-target'),
+      target && (target.swappedPiece ? 'cell-target cell-swap' : 'cell-target'),
       target && piece && 'cell-capture',
     ]
       .filter(Boolean)

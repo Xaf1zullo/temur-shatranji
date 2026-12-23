@@ -1,6 +1,8 @@
 import React from 'react';
+import { createInitialGameState } from '@temur/engine';
 import type { Piece, PieceType } from '@temur/engine';
 import { uz } from '../i18n';
+import { BoardView } from './BoardView';
 import { PieceIcon } from './PieceIcon';
 
 export interface UserProfile {
@@ -24,39 +26,105 @@ export interface GameHistoryItem {
   createdAt: number;
 }
 
+const PIECE_ORDER: PieceType[] = ['K', 'R', 'N', 'Z', 'T', 'C', 'E', 'D', 'V', 'G', 'P', 'PR', 'AK'];
+
+interface RuleSection {
+  title: string;
+  items: string[];
+  ordered?: boolean;
+}
+
+const RULE_SOURCES = [
+  ['Wikipedia: Great chess', 'https://en.wikipedia.org/wiki/Great_chess'],
+  ['Wikibooks: Tamerlane Chess', 'https://en.wikibooks.org/wiki/Chess_Variants/Tamerlane_Chess'],
+  ['ChessBase: Tamerlane chess revived', 'https://en.chessbase.com/post/tamerlane-chess-revived'],
+] as const;
+
+const startState = createInitialGameState();
+const noop = () => {};
+
+const RuleBlock: React.FC<{ section: RuleSection }> = ({ section }) => {
+  const List = section.ordered ? 'ol' : 'ul';
+  return (
+    <section className="rule-block">
+      <h3 className="sub-title">{section.title}</h3>
+      <List className="rules-list">
+        {section.items.map((item) => (
+          <li key={item}>{item}</li>
+        ))}
+      </List>
+    </section>
+  );
+};
+
 export const RulesScreen: React.FC<{ onInspectPiece: (p: Piece) => void }> = ({
   onInspectPiece,
 }) => {
-  const pieceTypes: PieceType[] = ['K', 'PR', 'AK', 'R', 'Z', 'T', 'N', 'C', 'E', 'D', 'V', 'G', 'P'];
+  const sections: RuleSection[] = uz.rules.sections;
+  // The goal and the board come first, then the pieces, then everything that builds on them
+  const [goal, board, ...rest] = sections;
 
   return (
     <div className="screen-pad">
       <h2 className="section-title">{uz.rules.title}</h2>
       <p className="lead">{uz.rules.intro}</p>
 
-      <ul className="rules-list">
-        {uz.rules.highlights.map((item, idx) => (
-          <li key={idx}>{item}</li>
-        ))}
-      </ul>
+      <RuleBlock section={goal!} />
+      <RuleBlock section={board!} />
 
-      <h3 className="sub-title">{uz.rules.piecesSection}</h3>
-      <div className="pieces-catalog">
-        {pieceTypes.map((type) => (
-          <button
-            key={type}
-            type="button"
-            className="piece-catalog-item"
-            onClick={() => onInspectPiece({ id: `guide_${type}`, color: 'w', type })}
-          >
-            <PieceIcon type={type} color="w" size={38} />
-            <div className="piece-catalog-text">
-              <strong>{uz.pieces[type].name}</strong>
-              <span>{uz.pieces[type].hist}</span>
-            </div>
-          </button>
-        ))}
-      </div>
+      <figure className="rules-board">
+        <BoardView
+          state={startState}
+          legalMoves={[]}
+          flipped={false}
+          showCoords
+          interactive={false}
+          playerColor={null}
+          lastMove={null}
+          onMove={noop}
+          onInspectPiece={onInspectPiece}
+        />
+        <figcaption>{uz.rules.setupCaption}</figcaption>
+      </figure>
+
+      <section className="rule-block">
+        <h3 className="sub-title">{uz.rules.piecesSection}</h3>
+        <p className="lead">{uz.rules.piecesHint}</p>
+        <div className="pieces-catalog">
+          {PIECE_ORDER.map((type) => (
+            <button
+              key={type}
+              type="button"
+              className="piece-catalog-item"
+              onClick={() => onInspectPiece({ id: `guide_${type}`, color: 'w', type })}
+            >
+              <PieceIcon type={type} color="w" size={64} />
+              <div className="piece-catalog-text">
+                <strong>{uz.pieces[type].name}</strong>
+                <span>{uz.pieces[type].desc}</span>
+              </div>
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {rest.map((section) => (
+        <RuleBlock key={section.title} section={section} />
+      ))}
+
+      <section className="rule-block">
+        <h3 className="sub-title">{uz.rules.sourcesTitle}</h3>
+        <p className="lead">{uz.rules.sourcesText}</p>
+        <ul className="rules-list">
+          {RULE_SOURCES.map(([label, href]) => (
+            <li key={href}>
+              <a href={href} target="_blank" rel="noreferrer">
+                {label}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </section>
     </div>
   );
 };

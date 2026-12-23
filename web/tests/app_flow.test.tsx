@@ -61,6 +61,7 @@ describe('App game flow', () => {
     cleanup();
     vi.useRealTimers();
     vi.unstubAllGlobals();
+    localStorage.clear();
     window.history.replaceState(null, '', '/');
   });
 
@@ -128,6 +129,84 @@ describe('App game flow', () => {
       }),
     );
     expect(container.querySelectorAll('.move-chip')).toHaveLength(0);
+  });
+
+  const roomState = (over: Record<string, unknown> = {}) => ({
+    type: 'game:state',
+    state: {
+      gameId: 'abc123', inviteCode: 'abc123', status: 'active', turn: 'w', winner: null,
+      fen: new TamerlaneGame().toFEN(), whiteMs: 1000, blackMs: 1000, lastTickAt: 0, drawOfferBy: null,
+      whitePlayer: { id: 'me', firstName: 'Ali', elo: 1200 },
+      blackPlayer: { id: 'other', firstName: 'Vali', elo: 1200 },
+      moveHistory: [], ...over,
+    },
+  });
+  const startOnline = async () => {
+    const view = render(<App />);
+    await flush();
+    const ws = FakeSocket.all[0]!;
+    act(() => ws.open());
+    act(() => ws.receive({ type: 'auth:ok', user: { id: 'me', firstName: 'Ali', elo: 1200 } }));
+    act(() => ws.receive({ type: 'matchmaking:matched', gameId: 'abc123', color: 'w' }));
+    act(() => ws.receive(roomState()));
+    return { ws, view };
+  };
+
+  it('offers the way back to a running online game until it ends', async () => {
+    const { ws } = await startOnline();
+    tap(/Bosh sahifa/);
+    expect(screen.getByText(/Vali bilan oʻyiningiz davom etmoqda/)).toBeTruthy();
+    ws.sent.length = 0;
+    tap('Oʻyinga qaytish');
+    expect(ws.sent).toEqual([JOIN]);
+    act(() => ws.receive(roomState()));
+    tap(/Bosh sahifa/);
+    act(() => ws.receive(roomState({ status: 'timeout', winner: 'b' })));
+    expect(screen.queryByText(/davom etmoqda/)).toBeNull();
+  });
+
+  it('offers and accepts another game after an online one', async () => {
+    const { ws } = await startOnline();
+    act(() => ws.receive(roomState({ status: 'resigned', winner: 'w', rated: false })));
+    expect(screen.getByText(/Reyting oʻzgarmadi/)).toBeTruthy();
+    act(() => ws.receive({ type: 'game:rematch_offered', gameId: 'abc123', by: 'b' }));
+    tap('Roziman');
+    expect(ws.sent.at(-1)).toEqual({ type: 'game:rematch', gameId: 'abc123' });
+    act(() => ws.receive({ type: 'game:rematch_unavailable', gameId: 'abc123' }));
+    expect(screen.getByText('Raqib chiqib ketdi')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Roziman' })).toBeNull();
+  });
+
+  it('says so when a move is refused or cannot be sent', async () => {
+    const { ws } = await startOnline();
+    act(() => ws.receive({ type: 'error', code: 'ACTION_FAILED', message: 'Not your turn' }));
+    expect(screen.getByRole('alert').textContent).toMatch(/Amal bajarilmadi/);
+    expect(ws.sent.at(-1)).toEqual(JOIN);
+    act(() => ws.drop());
+    tap('f3');
+    tap('f4');
+    expect(screen.getAllByRole('alert').at(-1)!.textContent).toMatch(/aloqa yoʻq/);
+  });
+
+  it('shows captured pieces in an online game', async () => {
+    const { ws, view } = await startOnline();
+    const pawn = { id: 'x', color: 'b', type: 'P', pawnKind: 'PN' };
+    act(() => ws.receive(roomState({ captured: { w: [pawn], b: [] } })));
+    expect(view.container.querySelectorAll('.captured-icons svg')).toHaveLength(1);
+  });
+
+  it('remembers settings and choices for the next visit', async () => {
+    render(<App />);
+    await flush();
+    tap('Qiyin');
+    tap('Sozlamalar');
+    fireEvent.click(screen.getByLabelText('Ovoz effektlari'));
+    cleanup();
+    render(<App />);
+    await flush();
+    expect(screen.getByRole('button', { name: 'Qiyin' }).getAttribute('aria-pressed')).toBe('true');
+    tap('Sozlamalar');
+    expect((screen.getByLabelText('Ovoz effektlari') as HTMLInputElement).checked).toBe(false);
   });
 
   it('builds invite links through the bot, or the site when the bot is unknown', () => {

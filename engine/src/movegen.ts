@@ -346,7 +346,7 @@ function buildNotation(
   kind: Move['kind'],
   promotionTo?: PromotablePieceType,
 ): string {
-  if (kind === 'king_swap') return `${from}<->${to}`;
+  if (kind === 'king_swap' || kind === 'citadel_exchange') return `${from}<->${to}`;
   const prefix = piece.type === 'P' ? '' : piece.type;
   const sep = kind === 'capture' ? 'x' : '-';
   const promo = promotionTo ? `=${promotionTo}` : '';
@@ -523,6 +523,21 @@ function generatePseudoLegalMoves(state: GameSnapshot, rules: RuleSet): Move[] {
           kind: 'citadel_enter',
           notation: buildNotation(piece, fromSq, enemyCitadelId, 'citadel_enter'),
         });
+
+        // Instead of drawing, the King may once send another royal in and take its square
+        if (piece.type === 'K' && !state.citadelExchangeUsed[turn]) {
+          for (const [royalSq, royal] of getRoyals(board, turn)) {
+            if (royalSq === fromSq || isCitadelId(royalSq)) continue;
+            moves.push({
+              from: fromSq,
+              to: royalSq,
+              via: enemyCitadelId,
+              kind: 'citadel_exchange',
+              swappedPiece: clonePiece(royal),
+              notation: buildNotation(piece, fromSq, royalSq, 'citadel_exchange'),
+            });
+          }
+        }
       }
 
       // Own citadel: only Adventitious King (AK) under 'draw_with_adventitious_block'
@@ -543,46 +558,23 @@ function generatePseudoLegalMoves(state: GameSnapshot, rules: RuleSet): Move[] {
     }
   }
 
-  // 4. King Swap (once per game)
-  if (rules.kingSwapRule !== 'disabled' && !state.kingSwapUsed[turn]) {
-    const currentlyInCheck = isSideInCheck(board, turn, rules);
-    const hasNormalPseudoMove = moves.length > 0;
-    const swapAllowed =
-      rules.kingSwapRule === 'once_anytime' ||
-      (rules.kingSwapRule === 'once_when_checked' && (currentlyInCheck || !hasNormalPseudoMove));
-
-    if (swapAllowed) {
-      let kingSq: SquareId | null = null;
-      let kingPiece: Piece | null = null;
-      for (const [sq, p] of board.entries()) {
-        if (p.color === turn && p.type === 'K' && !isCitadelId(sq)) {
-          kingSq = sq;
-          kingPiece = p;
-          break;
-        }
-      }
-      if (kingSq && kingPiece) {
-        for (const [targetSq, ally] of board.entries()) {
-          if (
-            ally.color === turn &&
-            !isRoyalPiece(ally) &&
-            !ally.restingAtEnd &&
-            !isCitadelId(targetSq)
-          ) {
-            moves.push({
-              from: kingSq,
-              to: targetSq,
-              kind: 'king_swap',
-              swappedPiece: clonePiece(ally),
-              notation: buildNotation(kingPiece, kingSq, targetSq, 'king_swap'),
-            });
-          }
-        }
-      }
-    }
-  }
-
   return moves;
+}
+
+/** The once-per-game exchange of the King with a friendly non-royal piece */
+function generateKingSwaps({ board, turn }: GameSnapshot): Move[] {
+  const king = [...board].find(([sq, p]) => p.color === turn && p.type === 'K' && !isCitadelId(sq));
+  if (!king) return [];
+  const [from, kingPiece] = king;
+  return [...board]
+    .filter(([sq, p]) => p.color === turn && !isRoyalPiece(p) && !p.restingAtEnd && !isCitadelId(sq))
+    .map(([to, ally]) => ({
+      from,
+      to,
+      kind: 'king_swap' as const,
+      swappedPiece: clonePiece(ally),
+      notation: buildNotation(kingPiece, from, to, 'king_swap'),
+    }));
 }
 
 function executeMoveOnBoard(
@@ -609,6 +601,15 @@ function executeMoveOnBoard(
     if (!ally) throw new Error(`No friendly piece to swap on ${move.to}`);
     nextBoard.set(move.to, clonePiece(movingPiece));
     nextBoard.set(move.from, clonePiece(ally));
+    return { nextBoard, capturedPiece: undefined, isPawnMoveOrCapture: false, enteredEnemyCitadel: false };
+  }
+
+  if (move.kind === 'citadel_exchange' && move.via) {
+    const ally = nextBoard.get(move.to);
+    if (!ally) throw new Error(`No friendly piece to exchange on ${move.to}`);
+    nextBoard.set(move.via, clonePiece(ally));
+    nextBoard.set(move.to, clonePiece(movingPiece));
+    nextBoard.delete(move.from);
     return { nextBoard, capturedPiece: undefined, isPawnMoveOrCapture: false, enteredEnemyCitadel: false };
   }
 
@@ -681,14 +682,17 @@ function executeMoveOnBoard(
 export function generateLegalMoves(state: GameState): Move[] {
   if (state.status !== 'active') return [];
 
-  const pseudo = generatePseudoLegalMoves(state, state.rules);
-  const legal: Move[] = [];
+  const { rules, turn } = state;
+  const isLegal = (move: Move) => !isSideInCheck(executeMoveOnBoard(state, move).nextBoard, turn, rules);
+  const legal = generatePseudoLegalMoves(state, rules).filter(isLegal);
 
-  for (const move of pseudo) {
-    const { nextBoard } = executeMoveOnBoard(state, move);
-    if (!isSideInCheck(nextBoard, state.turn, state.rules)) {
-      legal.push(move);
-    }
+  if (rules.kingSwapRule !== 'disabled' && !state.kingSwapUsed[turn]) {
+    // Against check or, when no other legal move is left, against stalemate
+    const allowed =
+      rules.kingSwapRule === 'once_anytime' ||
+      legal.length === 0 ||
+      isSideInCheck(state.board, turn, rules);
+    if (allowed) legal.push(...generateKingSwaps(state).filter(isLegal));
   }
 
   return legal;
@@ -731,6 +735,10 @@ export function applyMove(state: GameState, candidate: Move | { from: SquareId; 
     ...state.kingSwapUsed,
     ...(move.kind === 'king_swap' ? { [state.turn]: true } : {}),
   };
+  const nextCitadelExchangeUsed = {
+    ...state.citadelExchangeUsed,
+    ...(move.kind === 'citadel_exchange' ? { [state.turn]: true } : {}),
+  };
   const nextHalfMoveClock = isPawnMoveOrCapture ? 0 : state.halfMoveClock + 1;
   const nextFullMoveNumber = state.turn === 'b' ? state.fullMoveNumber + 1 : state.fullMoveNumber;
 
@@ -746,6 +754,7 @@ export function applyMove(state: GameState, candidate: Move | { from: SquareId; 
     board: nextBoard,
     turn: nextTurn,
     kingSwapUsed: nextKingSwapUsed,
+    citadelExchangeUsed: nextCitadelExchangeUsed,
   });
   const count = (nextCounts.get(key) ?? 0) + 1;
   nextCounts.set(key, count);
@@ -764,6 +773,7 @@ export function applyMove(state: GameState, candidate: Move | { from: SquareId; 
       board: nextBoard,
       turn: nextTurn,
       kingSwapUsed: nextKingSwapUsed,
+    citadelExchangeUsed: nextCitadelExchangeUsed,
       halfMoveClock: nextHalfMoveClock,
       fullMoveNumber: nextFullMoveNumber,
       positionCounts: nextCounts,
@@ -805,6 +815,7 @@ export function applyMove(state: GameState, candidate: Move | { from: SquareId; 
     board: nextBoard,
     turn: nextTurn,
     kingSwapUsed: nextKingSwapUsed,
+    citadelExchangeUsed: nextCitadelExchangeUsed,
     halfMoveClock: nextHalfMoveClock,
     fullMoveNumber: nextFullMoveNumber,
   });
@@ -822,6 +833,7 @@ export function applyMove(state: GameState, candidate: Move | { from: SquareId; 
     board: nextBoard,
     turn: nextTurn,
     kingSwapUsed: nextKingSwapUsed,
+    citadelExchangeUsed: nextCitadelExchangeUsed,
     halfMoveClock: nextHalfMoveClock,
     fullMoveNumber: nextFullMoveNumber,
     positionCounts: nextCounts,
@@ -845,6 +857,7 @@ export function undoMove(state: GameState): GameState {
     board: cloneBoard(prev.board),
     turn: prev.turn,
     kingSwapUsed: { ...prev.kingSwapUsed },
+    citadelExchangeUsed: { ...prev.citadelExchangeUsed },
     halfMoveClock: prev.halfMoveClock,
     fullMoveNumber: prev.fullMoveNumber,
     positionCounts: new Map(prev.positionCounts),

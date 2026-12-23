@@ -34,6 +34,8 @@
     "medium": "Oʻrta",
     "hard": "Qiyin",
     "startBotGame": "Oʻyinni boshlash",
+    "resumeText": "{name} bilan oʻyiningiz davom etmoqda, vaqt yuryapti.",
+    "resume": "Oʻyinga qaytish",
     "yourColor": "Sizning rangingiz"
   },
   "game": {
@@ -67,6 +69,17 @@
     "hintLongPress": "Dona haqida maʼlumot olish uchun bosib turing",
     "backToHome": "Bosh sahifaga",
     "newGame": "Yangi oʻyin",
+    "rematch": "Yana oʻynash",
+    "rematchWaiting": "Raqib javobi kutilmoqda",
+    "rematchOffered": "Raqib yana oʻynashni taklif qildi",
+    "rematchAccept": "Roziman",
+    "opponentLeft": "Raqib chiqib ketdi",
+    "unrated": "Reyting oʻzgarmadi: bitta raqib bilan kuniga 3 ta oʻyin hisobga olinadi",
+    "drawSent": "Durang taklif qilindi",
+    "drawDeclined": "Raqib durangni rad etdi",
+    "actionFailed": "Amal bajarilmadi. Taxta yangilandi, qayta urinib koʻring.",
+    "notConnected": "Server bilan aloqa yoʻq. Birozdan keyin qayta urinib koʻring.",
+    "gameNotFound": "Bu oʻyin topilmadi. Doʻstingizdan yangi havola soʻrang.",
     "reconnecting": "Qayta ulanilmoqda...",
     "status": {
       "checkmate": "Mot",
@@ -84,18 +97,18 @@
     "drawResult": "Durang"
   },
   "pieces": {
-    "K": { "name": "Shoh", "hist": "Shāh", "desc": "Har qaysi tomonga 1 katak yuradi. Oʻyinda bir marta shox ostida boʻlganda oʻz donasi bilan oʻrin almashtirishi mumkin." },
+    "K": { "name": "Shoh", "hist": "Shāh", "desc": "Har qaysi tomonga 1 katak yuradi. Oʻyinda bir marta, shox yoki pat holatida, oʻz donasi bilan joy almasha oladi." },
     "PR": { "name": "Shahzoda", "hist": "Shāhzāda", "desc": "Shoh piyodasi oxirgi qatorga chiqqanda paydo boʻladi. Shoh kabi 1 katak yuradi." },
-    "AK": { "name": "Sunʼiy Shoh", "hist": "Shāh Masnūʿī", "desc": "Piyodalar piyodasi 3 bosqichdan oʻtganda hosil boʻladi. Faqat u oʻz Qalʼasiga kirib raqib yoʻlini toʻsa oladi." },
+    "AK": { "name": "Sunʼiy Shoh", "hist": "Shāh Masnūʿī", "desc": "Piyodalar piyodasi oxirgi qatorga uchinchi marta yetganda paydo boʻladi. Shoh kabi 1 katak yuradi. Oʻz qalʼasiga kirib, raqib yoʻlini toʻsadi." },
     "G": { "name": "Farzin", "hist": "Ferz", "desc": "Faqat diagonal boʻylab 1 katak yuradi." },
     "V": { "name": "Vazir", "hist": "Wazīr", "desc": "Faqat toʻgʻri (gorizontal yoki vertikal) yoʻnalishda 1 katak yuradi." },
     "R": { "name": "Rux", "hist": "Rukh", "desc": "Toʻgʻri chiziq boʻylab istalgan boʻsh katakkacha yuradi." },
-    "N": { "name": "Ot", "hist": "Faras", "desc": "Anʼanaviy «Г» shaklida (2+1) boshqa donalardan sakrab yuradi." },
-    "C": { "name": "Tuya", "hist": "Jamal", "desc": "3×1 shaklida (3 katak toʻgʻri, 1 katak yonga) donalar ustidan sakrab yuradi." },
+    "N": { "name": "Ot", "hist": "Faras", "desc": "Oddiy shaxmatdagi otdek: 2 katak toʻgʻri va 1 katak yonga. Donalar ustidan sakraydi." },
+    "C": { "name": "Tuya", "hist": "Jamal", "desc": "Otga oʻxshaydi, lekin uzoqroq: 3 katak toʻgʻri va 1 katak yonga. Donalar ustidan sakraydi." },
     "E": { "name": "Fil", "hist": "Pīl", "desc": "Diagonal boʻylab aniq 2 katak sakrab yuradi." },
     "D": { "name": "Dabboba", "hist": "Dabbāba", "desc": "Gorizontal yoki vertikal yoʻnalishda aniq 2 katak sakrab yuradi." },
-    "T": { "name": "Qorovul", "hist": "Talīʿa", "desc": "Diagonal boʻylab kamida 2 katak yuradi (1 katak toʻxtay olmaydi, sakray olmaydi)." },
-    "Z": { "name": "Jirafa", "hist": "Zurāfa", "desc": "Avval 1 katak diagonal, soʻngra tashqariga qarab toʻgʻri chiziqda kamida 3 katak yuradi (yoʻl ochiq boʻlishi shart)." },
+    "T": { "name": "Qorovul", "hist": "Talīʿa", "desc": "Diagonal boʻylab istalgan uzoqlikka, lekin kamida 2 katak yuradi. Donalar ustidan sakramaydi." },
+    "Z": { "name": "Jirafa", "hist": "Zurāfa", "desc": "Avval 1 katak diagonal, keyin tashqariga qarab toʻgʻri chiziqda kamida 3 katak yuradi. Yoʻli ochiq boʻlishi shart, sakramaydi." },
     "P": { "name": "Piyoda", "hist": "Baidaq", "desc": "Oldinga 1 katak yuradi, diagonal oldinga 1 katak uradi. Oxirgi qatorda oʻzi tegishli donaga aylanadi." }
   },
   "pawns": {
@@ -130,16 +143,84 @@
   },
   "rules": {
     "title": "Temur Shatranji qoidalari",
-    "intro": "Temur shatranji (Shatranj al-Kabir) — XIV asrda Amir Temur davrida keng tarqalgan 11×10 taxtali buyuk shaxmat turi.",
-    "highlights": [
-      "Taxta 11×10 katak va 2 ta Qalʼa (jami 112 katak) dan iborat.",
-      "Har tomonda 28 ta dona: 17 ta asosiy sipoh va 11 ta maxsus piyoda.",
-      "Pat holatiga tushgan oʻyinchi yutqazadi (durang emas).",
-      "Shoh raqib Qalʼasiga kirsa, oʻyin darhol durang bilan tugaydi.",
-      "Oʻyin davomida bir marta Shox ostidagi Shoh oʻzining boshqa donasi bilan oʻrin almashtirishi mumkin.",
-      "Har bir piyoda faqat oʻzi tegishli donaga (Shoh piyodasi esa Shahzodaga) aylanadi."
+    "intro": "Shatranj al-Kabir, yaʼni buyuk shaxmat. XIV–XV asrlarda Amir Temur davrida oʻynalgan. Oddiy shaxmatni bilsangiz, bu yerdagi farqlarni oʻqish kifoya.",
+    "piecesSection": "Donalar va ularning yurishi",
+    "piecesHint": "Donani bossangiz, qayerga yura olishi koʻrinadi.",
+    "setupCaption": "Boshlangʻich joylashuv. Donani bosib tursangiz, u haqida maʼlumot chiqadi.",
+    "sections": [
+      {
+        "title": "Oʻyin maqsadi",
+        "items": [
+          "Raqib Shohiga mot qoʻyish: Shoh hujum ostida va qutulish yoʻli yoʻq.",
+          "Pat ham gʻalaba: yurishi qolmagan oʻyinchi yutqazadi. Oddiy shaxmatda bu durang edi.",
+          "Raqibda faqat Shoh qolgani hali gʻalaba emas. U qalʼaga yetib, durang qilishi mumkin."
+        ]
+      },
+      {
+        "title": "Taxta va oʻyin boshi",
+        "items": [
+          "Taxta 11 ustun va 10 qatordan iborat, yana ikki yonida bittadan qalʼa bor: jami 112 katak.",
+          "Har tomonda 28 ta dona: 17 ta asosiy dona va 11 ta piyoda.",
+          "Oqlar boshlaydi, keyin navbatma-navbat bittadan yuriladi.",
+          "Rokirovka yoʻq."
+        ]
+      },
+      {
+        "title": "Piyodalar",
+        "items": [
+          "Oldinga faqat 1 katak yuradi, birinchi yurishda ham. Oldinga qiyalab 1 katak uradi.",
+          "11 ta piyodaning har biri bitta donaga tegishli, tangadagi rasm shuni koʻrsatadi.",
+          "Oxirgi qatorga yetgan piyoda faqat oʻsha donaga aylanadi: Ot piyodasi Otga, Rux piyodasi Ruxga.",
+          "Shoh piyodasi Shahzodaga aylanadi."
+        ]
+      },
+      {
+        "title": "Piyodalar piyodasi",
+        "ordered": true,
+        "items": [
+          "Oxirgi qatorga birinchi marta yetganda oʻsha yerda turib qoladi. Uni urib boʻlmaydi.",
+          "Bir yoʻla ikki raqib donasiga hujum qiladigan yoki qocha olmaydigan donaga hujum qiladigan katak paydo boʻlsa, oʻsha yerga sakrashi mumkin. U katakdagi dona, oʻziniki boʻlsa ham, taxtadan olinadi. Shohlarning ustiga sakrab boʻlmaydi.",
+          "Oxirgi qatorga ikkinchi marta yetganda Shoh piyodasining boshlangʻich katagiga koʻchadi.",
+          "Uchinchi marta yetganda Sunʼiy Shohga aylanadi."
+        ]
+      },
+      {
+        "title": "Bir nechta shoh",
+        "items": [
+          "Shahzoda va Sunʼiy Shoh ham shoh hisoblanadi va Shoh kabi yuradi.",
+          "Sizda bittadan ortiq shoh boʻlsa, shox va mot amal qilmaydi: ularni oddiy donadek urish mumkin.",
+          "Bittasi qolganda shox va mot yana kuchga kiradi."
+        ]
+      },
+      {
+        "title": "Shohning oʻrin almashishi",
+        "items": [
+          "Shox berilganda yoki boshqa yurish qolmaganda Shoh oʻzining istalgan donasi bilan joy almasha oladi.",
+          "Bu oʻyinda bir marta mumkin. Shahzoda va Sunʼiy Shoh bilan almashib boʻlmaydi.",
+          "Shohni bossangiz, almashish mumkin boʻlgan donalar belgilanadi."
+        ]
+      },
+      {
+        "title": "Qalʼalar",
+        "items": [
+          "Shohingiz raqib qalʼasiga kirsa, oʻyin durang boʻladi. Yutqazayotgan oʻyinchi uchun bu najot yoʻli.",
+          "Raqib qalʼasiga faqat eng katta shoh kira oladi: avval Shoh, u boʻlmasa Shahzoda, keyin Sunʼiy Shoh.",
+          "Shoh qalʼaga kira oladigan paytda sizda Shahzoda yoki Sunʼiy Shoh boʻlsa, durang oʻrniga oʻyinni davom ettirsa boʻladi: qalʼaga oʻsha dona kiradi, Shoh esa uning joyiga oʻtadi. Bu bir marta mumkin.",
+          "Oʻz qalʼasiga faqat Sunʼiy Shoh kiradi. U yerda uni urib boʻlmaydi va raqib yoʻli toʻsiladi."
+        ]
+      },
+      {
+        "title": "Durang",
+        "items": [
+          "Shoh raqib qalʼasiga kirsa yoki oʻyinchilar kelishsa.",
+          "Bir xil holat uch marta takrorlansa.",
+          "50 yurish davomida piyoda yurmasa va dona urilmasa.",
+          "Oxirgi ikkitasi tarixiy qoida emas. Oʻyin cheksiz choʻzilmasligi uchun zamonaviy shaxmatdan olingan."
+        ]
+      }
     ],
-    "piecesSection": "Donalar va ularning yurishi"
+    "sourcesTitle": "Qoidalar qayerdan olingan",
+    "sourcesText": "Tarixiy maʼlumotlar Ibn Arabshoh asari va qoʻlyozmalarga borib taqaladi. Bugungi qoidalar ularni oʻrgangan tarixchilar H. Murrey, J. Gollon, J.-L. Kazo va R. Noulton kitoblari asosida tiklangan. Biz quyidagi sahifalar bilan solishtirdik:"
   },
   "settings": {
     "title": "Sozlamalar",

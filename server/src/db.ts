@@ -15,6 +15,9 @@ export const TIME_CONTROLS: Record<TimeControl, { initialMs: number; incrementMs
   '10+0': { initialMs: 600_000, incrementMs: 0 },
 };
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+export const RATED_GAMES_PER_PAIR_A_DAY = 3;
+
 export interface UserRecord {
   id: string;
   telegramId: number;
@@ -112,6 +115,14 @@ export class GameDatabase {
       CREATE INDEX IF NOT EXISTS idx_games_players ON games(white_id, black_id);
       CREATE INDEX IF NOT EXISTS idx_games_status ON games(status);
     `);
+    this.addColumnIfMissing('games', 'rated', 'INTEGER NOT NULL DEFAULT 0');
+  }
+
+  private addColumnIfMissing(table: string, column: string, definition: string): void {
+    const columns = this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+    if (!columns.some((c) => c.name === column)) {
+      this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    }
   }
 
   /** Writes a complete copy of the live database to a new file */
@@ -277,6 +288,22 @@ export class GameDatabase {
     return row ? this.mapGame(row) : null;
   }
 
+  getActiveGameIds(): string[] {
+    const rows = this.db.prepare(`SELECT id FROM games WHERE status = 'active'`).all() as Array<{ id: string }>;
+    return rows.map((r) => r.id);
+  }
+
+  /** Games between these two players that counted for the rating since the given time */
+  private countRatedGames(a: string, b: string, since: number): number {
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM games
+         WHERE rated = 1 AND finished_at > ? AND ((white_id = ? AND black_id = ?) OR (white_id = ? AND black_id = ?))`,
+      )
+      .get(since, a, b, b, a) as { n: number };
+    return Number(row.n);
+  }
+
   assignSecondPlayer(gameId: string, color: Color, userId: string): GameRow {
     const now = Date.now();
     const col = color === 'w' ? 'white_id' : 'black_id';
@@ -308,7 +335,7 @@ export class GameDatabase {
     movesJson: string;
     whiteMs: number;
     blackMs: number;
-  }): { game: GameRow; whiteElo?: number; blackElo?: number } {
+  }): { game: GameRow; rated: boolean; whiteElo?: number; blackElo?: number } {
     const existing = this.getGameById(params.gameId);
     if (!existing) throw new Error(`Game ${params.gameId} not found`);
 
@@ -329,18 +356,23 @@ export class GameDatabase {
         params.gameId,
       );
 
-    // Only update ELO if not already finished and both players are distinct
+    // Rated once, between two different players, and only so often per pair: otherwise one
+    // person could raise a rating by beating their own second account
+    let rated = false;
     let whiteElo: number | undefined;
     let blackElo: number | undefined;
     if (
       existing.finishedAt === null &&
       existing.whiteId &&
       existing.blackId &&
-      existing.whiteId !== existing.blackId
+      existing.whiteId !== existing.blackId &&
+      this.countRatedGames(existing.whiteId, existing.blackId, now - DAY_MS) < RATED_GAMES_PER_PAIR_A_DAY
     ) {
       const whiteUser = this.getUserById(existing.whiteId);
       const blackUser = this.getUserById(existing.blackId);
       if (whiteUser && blackUser) {
+        rated = true;
+        this.db.prepare('UPDATE games SET rated = 1 WHERE id = ?').run(params.gameId);
         const scoreWhite: 1 | 0.5 | 0 =
           params.winnerColor === 'w' ? 1 : params.winnerColor === 'b' ? 0 : 0.5;
         const { whiteNewElo, blackNewElo } = calculateEloUpdate(
@@ -379,6 +411,6 @@ export class GameDatabase {
       }
     }
 
-    return { game: this.getGameById(params.gameId)!, whiteElo, blackElo };
+    return { game: this.getGameById(params.gameId)!, rated, whiteElo, blackElo };
   }
 }

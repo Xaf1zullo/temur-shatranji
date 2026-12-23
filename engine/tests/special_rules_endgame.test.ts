@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { fromFEN, toFEN } from '../src/index.js';
 import {
   BLACK_CITADEL_ID,
   TamerlaneGame,
@@ -158,6 +159,67 @@ describe('King Swap Rule', () => {
     state.board.set('f10', { id: 'bR', color: 'b', type: 'R' });
     state.board.set('k10', { id: 'bK', color: 'b', type: 'K' });
     expect(generateLegalMoves(state).some((m) => m.kind === 'king_swap')).toBe(false);
+  });
+});
+
+describe('King Swap against stalemate', () => {
+  it('is offered when every other move would leave the King in check', () => {
+    const state = createEmptyState({ citadelRule: 'disabled' }, { turn: 'w' });
+    state.board.set('a1', { id: 'wK', color: 'w', type: 'K' });
+    state.board.set('f5', { id: 'wP', color: 'w', type: 'P', pawnKind: 'PD' });
+    state.board.set('f6', { id: 'bP', color: 'b', type: 'P', pawnKind: 'PD' });
+    state.board.set('b10', { id: 'bR', color: 'b', type: 'R' });
+    state.board.set('k2', { id: 'bR2', color: 'b', type: 'R' });
+    state.board.set('k10', { id: 'bK', color: 'b', type: 'K' });
+
+    const moves = generateLegalMoves(state);
+    expect(moves.map((m) => [m.kind, m.to])).toEqual([['king_swap', 'f5']]);
+
+    state.kingSwapUsed.w = true;
+    expect(generateLegalMoves(state)).toEqual([]);
+  });
+});
+
+describe('Exchange in the enemy citadel', () => {
+  const setup = () => {
+    const state = createEmptyState({}, { turn: 'w' });
+    state.board.set('a9', { id: 'wK', color: 'w', type: 'K' });
+    state.board.set('f5', { id: 'wPR', color: 'w', type: 'PR' });
+    state.board.set('k1', { id: 'bK', color: 'b', type: 'K' });
+    return state;
+  };
+
+  it('sends the Prince into the citadel, puts the King on his square and plays on', () => {
+    const next = applyMove(setup(), { from: 'a9', to: 'f5' });
+    expect(next.status).toBe('active');
+    expect(next.board.get(BLACK_CITADEL_ID)?.type).toBe('PR');
+    expect(next.board.get('f5')?.type).toBe('K');
+    expect(next.board.has('a9')).toBe(false);
+  });
+
+  it('is possible once, survives saving, and leaves the draw available', () => {
+    const next = applyMove(setup(), { from: 'a9', to: 'f5' });
+    const restored = fromFEN(toFEN(next));
+    expect(restored.citadelExchangeUsed).toEqual({ w: true, b: false });
+
+    restored.turn = 'w';
+    restored.board.delete(BLACK_CITADEL_ID);
+    restored.board.delete('f5');
+    restored.board.set('a9', { id: 'wK', color: 'w', type: 'K' });
+    restored.board.set('f5', { id: 'wPR', color: 'w', type: 'PR' });
+    const kinds = generateLegalMoves(restored).filter((m) => m.from === 'a9').map((m) => m.kind);
+    expect(kinds).toContain('citadel_enter');
+    expect(kinds).not.toContain('citadel_exchange');
+  });
+
+  it('needs another royal and a King beside the enemy citadel', () => {
+    const alone = setup();
+    alone.board.delete('f5');
+    expect(generateLegalMoves(alone).some((m) => m.kind === 'citadel_exchange')).toBe(false);
+    const away = setup();
+    away.board.delete('a9');
+    away.board.set('d5', { id: 'wK', color: 'w', type: 'K' });
+    expect(generateLegalMoves(away).some((m) => m.kind === 'citadel_exchange')).toBe(false);
   });
 });
 

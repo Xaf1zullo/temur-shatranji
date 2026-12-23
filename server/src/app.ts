@@ -5,7 +5,7 @@ import websocket from '@fastify/websocket';
 import { z } from 'zod';
 import { verifyTelegramInitData } from './auth.js';
 import { GameDatabase, type UserRecord } from './db.js';
-import { GameRoomManager } from './rooms.js';
+import { GameRoomManager, RoomError } from './rooms.js';
 
 export interface ServerConfig {
   botToken: string;
@@ -39,6 +39,8 @@ const WsIncomingSchema = z.discriminatedUnion('type', [
     to: z.string().min(2).max(4),
     kind: z.string().optional(),
   }),
+  z.object({ type: z.literal('game:leave'), gameId: z.string().min(1).max(64) }),
+  z.object({ type: z.literal('game:rematch'), gameId: z.string().min(1).max(64) }),
   z.object({ type: z.literal('game:resign'), gameId: z.string().min(1).max(64) }),
   z.object({ type: z.literal('game:draw_offer'), gameId: z.string().min(1).max(64) }),
   z.object({
@@ -229,8 +231,8 @@ export async function buildServer(config: ServerConfig): Promise<{
       return;
     }
 
-    rooms.registerSocket(user.id, socket);
     socket.send(JSON.stringify({ type: 'auth:ok', user }));
+    rooms.registerSocket(user.id, socket);
 
     socket.on('message', (raw: Buffer | ArrayBuffer | Buffer[]) => {
       try {
@@ -267,6 +269,12 @@ export async function buildServer(config: ServerConfig): Promise<{
           case 'game:resign':
             rooms.handleResign(msg.gameId, user.id);
             break;
+          case 'game:leave':
+            rooms.leaveRoom(msg.gameId, user.id, socket);
+            break;
+          case 'game:rematch':
+            rooms.handleRematch(msg.gameId, user.id);
+            break;
           case 'game:draw_offer':
             rooms.handleDrawOffer(msg.gameId, user.id);
             break;
@@ -278,7 +286,7 @@ export async function buildServer(config: ServerConfig): Promise<{
         socket.send(
           JSON.stringify({
             type: 'error',
-            code: 'ACTION_FAILED',
+            code: err instanceof RoomError ? err.code : 'ACTION_FAILED',
             message: (err as Error).message,
           }),
         );

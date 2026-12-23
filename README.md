@@ -4,6 +4,12 @@ Production-ready Telegram Mini App, WebSocket game server, AI opponent, and gram
 
 ---
 
+## Hosted Copy (GitHub Pages)
+
+Every push to `main` publishes the game with `.github/workflows/pages.yml`. That copy has no server, so it offers the bot and two players on one screen; online games, ratings and profiles need `server/`. Build it locally with `npm run build:pages -w web`.
+
+---
+
 ## Project Structure
 
 - `docs/RULES.md` — Researched historical rules, piece definitions, and `RuleSet` configuration options.

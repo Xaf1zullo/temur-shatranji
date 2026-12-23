@@ -84,19 +84,25 @@ Historical manuscripts leave several edge cases ambiguous or with multiple docum
 
 | Config Key | Options | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `startingArray` | `'masculine' \| 'feminine'` | `'masculine'` | `'masculine'` places `PK` at `f3`/`f8`; `'feminine'` places `PK` at `f2` and King shifted or traditional feminine adjustment (King's pawn held on 2nd/3rd rank variant; documented in engine). |
+| `startingArray` | `'masculine' \| 'feminine'` | `'masculine'` | `'masculine'` is the array in 3.2. `'feminine'` puts General, King and Vizier on `e1 f1 g1`, the Dabbabas on `e2 g2` and the King's Pawn on `f2`, leaving `f3` empty (Black is rotated by 180°). |
 | `stalemateOutcome` | `'loss' \| 'draw'` | `'loss'` | Historical Tamerlane Chess rule: a stalemated player **loses** (`'loss'`). Configurable to `'draw'`. |
-| `citadelRule` | `'draw_with_adventitious_block' \| 'draw_only' \| 'disabled'` | `'draw_with_adventitious_block'` | Moving the highest remaining royal piece into the **opponent's** citadel immediately claims a **draw**. Only an **Adventitious King** (`AK`) may enter its **own** citadel (blocking the opponent from entering to draw). |
-| `kingSwapRule` | `'once_when_checked' \| 'once_anytime' \| 'disabled'` | `'once_when_checked'` | Once per game, if a player's sole remaining royal King is in check (or facing checkmate/stalemate), the King may **swap squares** with any friendly non-royal piece (provided the resulting position does not leave the King in check). |
+| `citadelRule` | `'draw_with_adventitious_block' \| 'draw_only' \| 'disabled'` | `'draw_with_adventitious_block'` | Moving the highest remaining royal piece into the **opponent's** citadel immediately claims a **draw**. Only an **Adventitious King** (`AK`) may enter its **own** citadel (blocking the opponent from entering to draw). Once per game, a King that could enter the opponent's citadel may instead send a friendly Prince or Adventitious King in and take its square (`citadel_exchange`); the game then continues. |
+| `kingSwapRule` | `'once_when_checked' \| 'once_anytime' \| 'disabled'` | `'once_when_checked'` | Once per game, if a player's sole remaining royal King is in check, or the player has no other legal move, the King may **swap squares** with any friendly non-royal piece (provided the resulting position does not leave the King in check). |
 | `royalCheckmateRule` | `'last_royal_only' \| 'main_king_always'` | `'last_royal_only'` | With multiple royals (King + Prince / Adventitious King), `'last_royal_only'` allows non-last royals to be captured and enforces check/checkmate only when 1 royal remains; `'main_king_always'` always treats the primary King as checkmateable. |
 | `pawnOfPawnsVariant` | `'historical_3_stage' \| 'direct_adventitious' \| 'promotes_to_vizier'` | `'historical_3_stage'` | Implements the full 3-stage historical rule by default, or simplified alternatives if desired. |
 | `bareKingRule` | `'continue' \| 'loss_for_bare_king'` | `'continue'` | Historical Tamerlane Chess generally does not grant an automatic win for baring the opponent's King (`'continue'`), unlike classical Shatranj (`'loss_for_bare_king'`). |
-| `repetitionRule` | `'threefold_draw' \| 'disabled'` | `'threefold_draw'` | Threefold repetition triggers a draw. |
-| `fiftyMoveRule` | `50 \| 70 \| 0` | `50` | Half-move clock draw limit without pawn moves or captures (`0` = disabled). |
+| `repetitionRule` | `'threefold_draw' \| 'disabled'` | `'threefold_draw'` | Threefold repetition triggers a draw. **Modern addition:** the historical game has no such rule. |
+| `fiftyMoveRule` | `50 \| 70 \| 0` | `50` | Half-move clock draw limit without pawn moves or captures (`0` = disabled). **Modern addition:** the historical game has no such rule. |
 
 ---
 
-## 6. Sources
+## 6. Check Against the Sources (2026-12-23)
+Piece moves, the masculine array, pawn promotion, the citadels and the stalemate rule agree with sources 1 and 3 below; source 2 and the books themselves could not be opened. Where the game differs from the sources or they leave room:
+- Repetition and 50-move draws are added so that games always end.
+- Sources 1 and 3 say the resting Pawn of Pawns *must* jump as soon as a fork or trap square exists. Here the player chooses when, because such a square often exists immediately.
+- Entering the citadel ends the game at once, although the player only *may* claim the draw.
+
+## 7. Sources
 1. **Wikipedia — Tamerlane Chess:** [https://en.wikipedia.org/wiki/Tamerlane_chess](https://en.wikipedia.org/wiki/Tamerlane_chess)
 2. **The Chess Variant Pages (Hans Bodlaender / Jean-Louis Cazaux) — Tamerlane Chess:** [https://www.chessvariants.com/historic.dir/tamerlane.html](https://www.chessvariants.com/historic.dir/tamerlane.html)
 3. **Wikibooks — Chess Variants / Tamerlane Chess:** [https://en.wikibooks.org/wiki/Chess/Variants/Tamerlane_Chess](https://en.wikibooks.org/wiki/Chess/Variants/Tamerlane_Chess)

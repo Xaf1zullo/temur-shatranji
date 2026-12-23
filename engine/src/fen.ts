@@ -65,7 +65,7 @@ function encodePiece(piece: Piece): string {
   return piece.color === 'w' ? base : base.toLowerCase();
 }
 
-export function boardPositionKey(snapshot: Pick<GameSnapshot, 'board' | 'turn' | 'kingSwapUsed'>): string {
+export function boardPositionKey(snapshot: Pick<GameSnapshot, 'board' | 'turn' | 'kingSwapUsed' | 'citadelExchangeUsed'>): string {
   const rankParts: string[] = [];
   for (let rank = BOARD_RANKS - 1; rank >= 0; rank--) {
     let row = '';
@@ -90,10 +90,12 @@ export function boardPositionKey(snapshot: Pick<GameSnapshot, 'board' | 'turn' |
   const bCit = snapshot.board.get(BLACK_CITADEL_ID);
   const citadels = `${wCit ? encodePiece(wCit) : '-'}:${bCit ? encodePiece(bCit) : '-'}`;
   const swapFlags = `${snapshot.kingSwapUsed.w ? '-' : 'W'}${snapshot.kingSwapUsed.b ? '-' : 'B'}`;
-  return `${rankParts.join('/')} ${citadels} ${snapshot.turn} ${swapFlags}`;
+  // Written only once used, so positions saved before this rule existed stay valid
+  const exchanged = `${snapshot.citadelExchangeUsed.w ? 'x' : ''}${snapshot.citadelExchangeUsed.b ? 'y' : ''}`;
+  return `${rankParts.join('/')} ${citadels} ${snapshot.turn} ${swapFlags}${exchanged}`;
 }
 
-export function toFEN(state: Pick<GameState, 'board' | 'turn' | 'kingSwapUsed' | 'halfMoveClock' | 'fullMoveNumber'>): string {
+export function toFEN(state: Pick<GameState, 'board' | 'turn' | 'kingSwapUsed' | 'citadelExchangeUsed' | 'halfMoveClock' | 'fullMoveNumber'>): string {
   const posKey = boardPositionKey(state);
   return `${posKey} ${state.halfMoveClock} ${state.fullMoveNumber}`;
 }
@@ -217,7 +219,7 @@ export function fromFEN(fen: string, customRules: Partial<RuleSet> = {}): GameSt
   if (turnStr !== 'w' && turnStr !== 'b') {
     throw new Error(`Invalid active turn "${turnStr}"`);
   }
-  if (!/^[W-][B-]$/.test(swapStr)) {
+  if (!/^[W-][B-]x?y?$/.test(swapStr)) {
     throw new Error(`Invalid kingSwap flags "${swapStr}"`);
   }
 
@@ -237,6 +239,7 @@ export function fromFEN(fen: string, customRules: Partial<RuleSet> = {}): GameSt
       w: swapStr[0] === '-',
       b: swapStr[1] === '-',
     },
+    citadelExchangeUsed: { w: swapStr.includes('x'), b: swapStr.includes('y') },
     halfMoveClock,
     fullMoveNumber,
   });
