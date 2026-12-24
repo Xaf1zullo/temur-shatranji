@@ -29,7 +29,7 @@ Yangilandi: 2026-12-24
 | ✅ Telefon yonboshlasa, taxta sig'maydi | 740×360 da taxtaning faqat yuqori yarmi ko'rinadi |
 | Kataklar mayda | 360 px ekranda katak 28,6 px, qulay bosish uchun odatda 44 px tavsiya qilinadi |
 | ✅ Donani sudrab bo'lmaydi | Faqat ikki marta bosib yuriladi |
-| Yangi odamga dars yo'q | 13 xil donani faqat matndan o'rganadi |
+| ✅ Yangi odamga dars yo'q | 13 xil donani faqat matndan o'rganadi |
 | Havola chiroyli ko'rinmaydi | Belgi, ulashish rasmi va telefonga o'rnatish yo'q |
 | Ko'zi ojizlar uchun taxta yopiq | Ekran o'quvchi faqat "f3" deydi, qaysi dona turganini aytmaydi |
 
@@ -68,11 +68,13 @@ Bajarildi: 2026-12-24. O'lchov natijasi:
 
 ### 3-bosqich. Yangi o'yinchi tushunadigan bo'lsin
 
-- [ ] 2 daqiqalik dars: har bir yangi dona bitta kichik mashq bilan. Avval jirafa, tuya, fil
-- [ ] Birinchi o'yinda dona tanlansa, qanday yurishi bir qatorda chiqadi
-- [ ] "Maslahat" tugmasi: bitta yaxshi yurishni ko'rsatadi
-- [ ] G'alati holatlar o'sha paytda tushuntiriladi: qal'a, shohni almashtirish, piyodalar piyodasi
-- [ ] O'yin tugaganda sababi oddiy gap bilan aytiladi
+- [x] 2 daqiqalik dars: har bir yangi dona bitta kichik mashq bilan. Avval jirafa, tuya, fil
+- [x] Dona tanlansa, qanday yurishi taxta ostida chiqadi (sozlamalarda o'chirsa bo'ladi)
+- [x] "Maslahat" tugmasi: bitta yaxshi yurishni ko'rsatadi
+- [x] G'alati holatlar o'sha paytda tushuntiriladi: qal'a, shohni almashtirish, piyodalar piyodasi
+- [x] O'yin tugaganda sababi oddiy gap bilan aytiladi
+
+Bajarildi: 2026-12-24. Tirik odamlar bilan sinash qoldi.
 
 **Tayyor belgisi:** qoidani bilmaydigan 5 kishidan 4 tasi yordamsiz birinchi o'yinni tugatadi.
 

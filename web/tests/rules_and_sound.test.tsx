@@ -11,7 +11,7 @@ describe('Rules screen', () => {
     const inspect = vi.fn();
     const { container } = render(
       <LazyMotion features={domAnimation}>
-        <RulesScreen onInspectPiece={inspect} />
+        <RulesScreen onInspectPiece={inspect} onOpenLesson={() => {}} />
       </LazyMotion>,
     );
     expect(container.querySelectorAll('.board-piece')).toHaveLength(56);

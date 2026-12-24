@@ -26,6 +26,9 @@ interface BoardViewProps {
   interactive: boolean;
   playerColor?: Color | null;
   lastMove?: { from: SquareId; to: SquareId } | null;
+  /** A suggested move, drawn as an arrow */
+  hint?: { from: SquareId; to: SquareId } | null;
+  onSelect?: (sq: SquareId | null) => void;
   onMove: (move: Move) => void;
   onInspectPiece: (piece: Piece) => void;
 }
@@ -114,6 +117,23 @@ const BoardPiece = memo<BoardPieceProps>(
   },
 );
 
+type Point = ReturnType<typeof piecePosition>;
+
+/** Drawn from square centre to square centre, in units of one square */
+const HintArrow: React.FC<{ from: Point; to: Point }> = ({ from, to }) => {
+  const length = Math.hypot(to.x - from.x, to.y - from.y);
+  const angle = (Math.atan2(to.y - from.y, to.x - from.x) * 180) / Math.PI;
+  const shaft = length - 0.42;
+  return (
+    <svg className="hint-arrow" viewBox={`0 0 ${BOARD_WIDTH} 10`}>
+      <path
+        d={`M0.3-0.09H${shaft}V-0.28L${length} 0L${shaft} 0.28V0.09H0.3Z`}
+        transform={`translate(${from.x + 0.5} ${from.y + 0.5}) rotate(${angle})`}
+      />
+    </svg>
+  );
+};
+
 function useTrackedPieces(board: Map<SquareId, Piece>): TrackedPiece[] {
   const shown = useRef<TrackedPiece[]>([]);
   const nextKey = useRef(1);
@@ -135,6 +155,8 @@ export const BoardView: React.FC<BoardViewProps> = ({
   interactive,
   playerColor,
   lastMove,
+  hint,
+  onSelect,
   onMove,
   onInspectPiece,
 }) => {
@@ -150,6 +172,8 @@ export const BoardView: React.FC<BoardViewProps> = ({
   const dragX = useMotionValue(0);
   const dragY = useMotionValue(0);
   const pieces = useTrackedPieces(state.board);
+
+  useEffect(() => onSelect?.(selectedSq), [onSelect, selectedSq]);
 
   const targetMap = new Map<SquareId, Move>();
   if (selectedSq) {
@@ -390,6 +414,7 @@ export const BoardView: React.FC<BoardViewProps> = ({
             />
           ))}
         </AnimatePresence>
+        {hint && <HintArrow from={piecePosition(hint.from, flipped)} to={piecePosition(hint.to, flipped)} />}
         {dropTarget && (
           <div
             className="drop-halo"

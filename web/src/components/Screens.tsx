@@ -57,9 +57,10 @@ const RuleBlock: React.FC<{ section: RuleSection }> = ({ section }) => {
   );
 };
 
-export const RulesScreen: React.FC<{ onInspectPiece: (p: Piece) => void }> = ({
-  onInspectPiece,
-}) => {
+export const RulesScreen: React.FC<{
+  onInspectPiece: (p: Piece) => void;
+  onOpenLesson: () => void;
+}> = ({ onInspectPiece, onOpenLesson }) => {
   const sections: RuleSection[] = uz.rules.sections;
   // The goal and the board come first, then the pieces, then everything that builds on them
   const [goal, board, ...rest] = sections;
@@ -68,6 +69,11 @@ export const RulesScreen: React.FC<{ onInspectPiece: (p: Piece) => void }> = ({
     <div className="screen-pad">
       <h2 className="section-title">{uz.rules.title}</h2>
       <p className="lead">{uz.rules.intro}</p>
+      <div>
+        <button type="button" className="btn btn-primary" onClick={onOpenLesson}>
+          {uz.lesson.again}
+        </button>
+      </div>
 
       <RuleBlock section={goal!} />
       <RuleBlock section={board!} />
@@ -216,6 +222,8 @@ export interface AppSettings {
   sound: boolean;
   haptics: boolean;
   showCoords: boolean;
+  /** Lines under the board that explain the selected piece and unusual moves */
+  tips: boolean;
 }
 
 export const SettingsScreen: React.FC<{
@@ -247,6 +255,14 @@ export const SettingsScreen: React.FC<{
           type="checkbox"
           checked={settings.showCoords}
           onChange={(e) => onChange({ ...settings, showCoords: e.target.checked })}
+        />
+      </label>
+      <label className="setting-row">
+        <span>{uz.settings.tips}</span>
+        <input
+          type="checkbox"
+          checked={settings.tips}
+          onChange={(e) => onChange({ ...settings, tips: e.target.checked })}
         />
       </label>
       <div className="setting-row">

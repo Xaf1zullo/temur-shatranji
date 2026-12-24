@@ -733,6 +733,92 @@ ul {
   font-weight: 400;
 }
 
+/* One row even on a narrow phone, so the moves below stay in sight */
+.game-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.game-actions > .btn {
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 3px;
+  min-height: 56px;
+  padding: 4px;
+  font-size: 0.8125rem;
+  line-height: 1.2;
+}
+
+/* Tall enough for three lines, so that the buttons below stay put while pieces are tapped */
+.coach {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 82px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--surface);
+  font-size: 0.9375rem;
+  line-height: 1.4;
+}
+
+.coach > svg {
+  flex: none;
+}
+
+.hint-arrow {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  fill: var(--gold);
+  stroke: #15224a;
+  stroke-width: 0.05;
+  stroke-linejoin: round;
+}
+
+/* ---------- Lesson ---------- */
+
+.home > .lesson-offer {
+  gap: 12px;
+}
+
+.game-side .lesson-task {
+  grid-template-columns: 52px 1fr;
+  align-items: start;
+}
+
+.lesson-task > svg {
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--sq-dark);
+}
+
+.lesson-feedback {
+  min-height: 1.75rem;
+  font-weight: 600;
+  text-align: center;
+}
+
+.lesson-feedback.is-solved {
+  color: #137f86;
+  font-size: 1.1875rem;
+}
+
+:root[data-theme='dark'] .lesson-feedback.is-solved {
+  color: var(--accent);
+}
+
+.lesson-done {
+  display: grid;
+  gap: 12px;
+  max-width: 560px;
+  margin: 0 auto;
+}
+
+.lesson-done > .end-banner {
+  margin: 0 12px;
+}
+
 /* ---------- Piece guide ---------- */
 
 .modal-backdrop {
@@ -1083,6 +1169,16 @@ ul {
   .hero {
     grid-column: 1 / -1;
     border-radius: 20px;
+  }
+
+  .resume-strip {
+    margin-inline: 0;
+  }
+
+  .home > .lesson-offer {
+    grid-column: 1 / -1;
+    grid-template-columns: 1fr auto;
+    align-items: center;
   }
 
   .hero-rank {

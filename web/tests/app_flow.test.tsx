@@ -291,9 +291,96 @@ describe('App game flow', () => {
     tap('f4');
     tap(/Taslim boʻlish/);
     tap('Ha');
-    expect(screen.getByText('Qoralar gʻalaba qozondi')).toBeTruthy();
+    expect(screen.getByText('Siz yutqazdingiz')).toBeTruthy();
+    expect(screen.getByText('Oqlar taslim boʻldi.')).toBeTruthy();
     fireEvent.click(screen.getAllByRole('button', { name: 'Bosh sahifaga' })[0]!);
     expect(screen.queryByText(/tugamagan/)).toBeNull();
+  });
+
+  it('teaches with exercises, puts a wrong move back, and starts an easy game', async () => {
+    const { container } = render(<App />);
+    await flush();
+    tap('Darsni boshlash');
+    expect(screen.getByText('Dars: 1 / 9')).toBeTruthy();
+    // A legal Giraffe move that misses the Rook
+    tap('d3');
+    tap('e7');
+    act(() => void vi.advanceTimersByTime(1000));
+    expect(screen.getByText(/yana urinib koʻring/)).toBeTruthy();
+    tap('d3');
+    tap('e9');
+    expect(screen.getByText('Barakalla!')).toBeTruthy();
+    tap('Keyingisi');
+    expect(screen.getByText('Dars: 2 / 9')).toBeTruthy();
+    tap('c2');
+    tap('d5');
+    expect(screen.getByText('Yaxshi, davom eting.')).toBeTruthy();
+    for (let i = 0; i < 8; i++) tap(/yuborish|Keyingisi|tugatish/);
+    tap('Oson bot bilan oʻynash');
+    expect(screen.getByText('Bot (oson)')).toBeTruthy();
+    tap(/Bosh sahifa/);
+    expect(screen.queryByRole('button', { name: 'Darsni boshlash' })).toBeNull();
+    tap('Qoidalar');
+    tap('Darsni ochish');
+    expect(container.querySelectorAll('.board-piece')).toHaveLength(2);
+  });
+
+  it('explains the selected piece, unless the player has switched that off', async () => {
+    render(<App />);
+    await flush();
+    tap(/Bitta ekranda/);
+    tap('j2');
+    expect(screen.getByText(/^Ot: 2 katak/)).toBeTruthy();
+    tap(/Bosh sahifa/);
+    tap('Sozlamalar');
+    fireEvent.click(screen.getByLabelText('Oʻyin davomida tushuntirish'));
+    tap('Bosh sahifa');
+    tap(/Bitta ekranda/);
+    tap('j2');
+    expect(screen.queryByText(/^Ot: 2 katak/)).toBeNull();
+  });
+
+  it('shows a hint until the position changes, and drops one that comes too late', async () => {
+    const workers: AnsweringWorker[] = [];
+    class AnsweringWorker extends EventTarget {
+      asked: Array<{ id: number }> = [];
+      constructor() {
+        super();
+        workers.push(this);
+      }
+      postMessage(message: { id: number }) {
+        this.asked.push(message);
+      }
+      terminate() {}
+      answer() {
+        const move = { from: 'f3', to: 'f4', kind: 'normal', notation: 'f3-f4' };
+        this.dispatchEvent(new MessageEvent('message', { data: { id: this.asked.at(-1)!.id, move } }));
+      }
+    }
+    vi.stubGlobal('Worker', AnsweringWorker);
+    const { container } = render(<App />);
+    await flush();
+    const arrows = () => container.querySelectorAll('.hint-arrow').length;
+    tap(/Bitta ekranda/);
+    tap('Maslahat');
+    expect(arrows()).toBe(0);
+    act(() => workers[0]!.answer());
+    expect(arrows()).toBe(1);
+    expect(screen.getByText('Shoh piyodasini f4 ga yuring.')).toBeTruthy();
+    tap('e3');
+    tap('e4');
+    expect(arrows()).toBe(0);
+
+    tap('Maslahat');
+    tap(/Ortga qaytarish/);
+    act(() => workers[0]!.answer());
+    expect(arrows()).toBe(0);
+    expect((screen.getByRole('button', { name: 'Maslahat' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('gives no hints against another person online', async () => {
+    await startOnline();
+    expect(screen.queryByRole('button', { name: 'Maslahat' })).toBeNull();
   });
 
   describe('dragging a piece', () => {

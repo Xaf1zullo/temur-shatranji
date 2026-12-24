@@ -16,6 +16,7 @@ import { BoardView } from './components/BoardView';
 import { HomeHero } from './components/HomeHero';
 import { Icon, type IconName } from './components/Icons';
 import { ConfirmModal } from './components/ConfirmModal';
+import { LessonScreen } from './components/LessonScreen';
 import { PieceGuideModal } from './components/PieceGuideModal';
 import { PieceIcon } from './components/PieceIcon';
 import {
@@ -28,6 +29,7 @@ import {
   type UserProfile,
 } from './components/Screens';
 import { SegmentedControl } from './components/SegmentedControl';
+import { describeHint, describePiece, explainEnd, explainSituation } from './coach';
 import { uz } from './i18n';
 import { playSound } from './sound';
 import { hasServer } from './hosting';
@@ -70,8 +72,9 @@ interface PausedGame {
   myColor: Color;
 }
 
-const DEFAULT_SETTINGS: AppSettings = { sound: true, haptics: true, showCoords: true };
+const DEFAULT_SETTINGS: AppSettings = { sound: true, haptics: true, showCoords: true, tips: true };
 const NOTICE_MS = 4000;
+const HINT_THINK_MS = 1000;
 
 const BOT_LEVELS: AiDifficulty[] = ['easy', 'medium', 'hard'];
 const TIME_CONTROLS: TimeControl[] = ['3+2', '5+3', '10+0'];
@@ -130,6 +133,11 @@ export const App: React.FC = () => {
     oneOf<Color>(['w', 'b'], 'w'),
   );
   const [botThinking, setBotThinking] = useState(false);
+  const [lessonOpen, setLessonOpen] = useState(false);
+  const [lessonDone, setLessonDone] = usePersistentState('lessonDone', (stored) => stored === true);
+  const [selectedSq, setSelectedSq] = useState<SquareId | null>(null);
+  /** A suggestion, still without a move while it is being worked out; good for one position only */
+  const [hint, setHint] = useState<{ position: GameState; move?: Move; text?: string } | null>(null);
 
   const [game, setGame] = useState<TamerlaneGame>(() => new TamerlaneGame());
   const [gameTick, setGameTick] = useState(0); // forces React re-render on mutable TamerlaneGame wrapper
@@ -171,6 +179,7 @@ export const App: React.FC = () => {
   const exitGameRef = useRef(() => {});
   const workerRef = useRef<Worker | null>(null);
   const aiReqIdRef = useRef(0);
+  const cancelHintRef = useRef<(() => void) | null>(null);
   const [clockDisplay, setClockDisplay] = useState<{ w: number; b: number }>({ w: 300_000, b: 300_000 });
 
   const state: GameState = useMemo(() => {
@@ -244,8 +253,8 @@ export const App: React.FC = () => {
   useEffect(() => {
     const tg = getTelegramWebApp();
     if (!tg?.BackButton) return;
-    if (activeMode) {
-      const onBack = () => exitGameRef.current();
+    if (activeMode || lessonOpen) {
+      const onBack = () => (activeMode ? exitGameRef.current() : setLessonOpen(false));
       tg.BackButton.show();
       tg.BackButton.onClick(onBack);
       return () => {
@@ -254,7 +263,7 @@ export const App: React.FC = () => {
       };
     }
     tg.BackButton.hide();
-  }, [activeMode]);
+  }, [activeMode, lessonOpen]);
 
   // Connect WebSocket with automatic reconnect
   useEffect(() => {
@@ -491,39 +500,60 @@ export const App: React.FC = () => {
     );
   }, [activeMode, botDifficulty, botPlayerColor, state]);
 
+  /** Asks the worker for a move in the position on screen; returns a way to ignore the answer */
+  const askWorker = (difficulty: AiDifficulty, timeMs: number | undefined, onAnswer: (move: Move | null) => void) => {
+    const worker = workerRef.current;
+    if (!worker) return null;
+    const id = ++aiReqIdRef.current;
+    const onMessage = (ev: MessageEvent<{ id: number; move: Move | null }>) => {
+      if (ev.data.id !== id) return;
+      worker.removeEventListener('message', onMessage);
+      onAnswer(ev.data.move);
+    };
+    worker.addEventListener('message', onMessage);
+    // Only positions since the last capture or pawn move can come up again
+    const pastFens = state.undoStack.slice(state.undoStack.length - state.halfMoveClock).map(toFEN);
+    worker.postMessage({ id, fen: toFEN(state), pastFens, difficulty, timeMs });
+    return () => worker.removeEventListener('message', onMessage);
+  };
+
+  const askHint = () => {
+    setHint({ position: state });
+    cancelHintRef.current = askWorker('hard', HINT_THINK_MS, (move) =>
+      setHint(move && { position: state, move, text: describeHint(state, move) }),
+    );
+  };
+
+  // A hint is about one position: a move, an undo or another game ends it
+  useEffect(
+    () => () => {
+      cancelHintRef.current?.();
+      cancelHintRef.current = null;
+      setHint(null);
+    },
+    [state, activeMode],
+  );
+
   // Trigger AI move when it's Bot's turn
   useEffect(() => {
     if (activeMode !== 'bot' || state.status !== 'active') return;
     const aiColor: Color = botPlayerColor === 'w' ? 'b' : 'w';
     if (state.turn !== aiColor) return;
 
-    const worker = workerRef.current;
-    if (!worker) return;
-
-    setBotThinking(true);
-    const reqId = ++aiReqIdRef.current;
-    const fen = game.toFEN();
-    // Only positions since the last capture or pawn move can come up again
-    const pastFens = state.undoStack.slice(state.undoStack.length - state.halfMoveClock).map(toFEN);
-
-    const onMessage = (ev: MessageEvent<{ id: number; move: Move | null }>) => {
-      if (ev.data.id !== reqId) return;
-      worker.removeEventListener('message', onMessage);
+    const cancel = askWorker(botDifficulty, undefined, (move) => {
       setBotThinking(false);
-      if (ev.data.move) {
-        const next = game.makeMove(ev.data.move);
-        setLastMove({ from: ev.data.move.from, to: ev.data.move.to });
-        setGameTick((t) => t + 1);
-        triggerMoveFeedback(next, Boolean(ev.data.move.captured));
-      }
-    };
-
-    worker.addEventListener('message', onMessage);
-    worker.postMessage({ id: reqId, fen, pastFens, difficulty: botDifficulty });
+      if (!move) return;
+      const next = game.makeMove(move);
+      setLastMove({ from: move.from, to: move.to });
+      setGameTick((t) => t + 1);
+      triggerMoveFeedback(next, Boolean(move.captured));
+    });
+    if (!cancel) return;
+    setBotThinking(true);
 
     return () => {
       // The search is abandoned (undo, exit, new game): drop its answer and unlock the board
-      worker.removeEventListener('message', onMessage);
+      cancel();
       setBotThinking(false);
     };
   }, [activeMode, botDifficulty, botPlayerColor, game, gameTick, state.status, state.turn]);
@@ -704,9 +734,12 @@ export const App: React.FC = () => {
     const status = onlineRoom?.status === 'waiting' ? 'waiting' : state.status;
     if (status === 'active' || status === 'waiting') return null;
 
-    const statusLabel = uz.game.status[status as keyof typeof uz.game.status] ?? status;
-    const winnerLabel =
-      state.winner === 'w'
+    const myColor = activeMode === 'bot' ? botPlayerColor : (onlineRoom?.myColor ?? null);
+    const winnerLabel = state.winner && myColor
+      ? state.winner === myColor
+        ? uz.game.youWon
+        : uz.game.youLost
+      : state.winner === 'w'
         ? uz.game.winnerWhite
         : state.winner === 'b'
           ? uz.game.winnerBlack
@@ -724,7 +757,7 @@ export const App: React.FC = () => {
     return (
       <m.div className="end-banner" role="status" {...POP_IN}>
         <strong>{winnerLabel}</strong>
-        <span>{statusLabel}</span>
+        <span>{explainEnd(state)}</span>
         {onlineRoom?.rated === false && <span>{uz.game.unrated}</span>}
         {rematchText && <span>{rematchText}</span>}
         <div className="button-row">
@@ -817,6 +850,17 @@ export const App: React.FC = () => {
                 ? uz.game.whiteTurn
                 : uz.game.blackTurn;
 
+    // The first render after a move still has the hint for the position before it
+    const currentHint = hint?.position === state ? hint : null;
+    const selectedPiece = selectedSq ? state.board.get(selectedSq) : undefined;
+    const coachText = selectedPiece
+      ? describePiece(selectedPiece, legalMoves.filter((move) => move.from === selectedSq))
+      : (currentHint?.text ??
+        explainSituation(state, legalMoves, interactive) ??
+        (state.moveHistory.length === 0 ? uz.coach.start : uz.coach.idle));
+    // A requested hint is always worded; the other lines can be switched off
+    const showCoach = state.status === 'active' && !isWaiting && (settings.tips || Boolean(currentHint?.text));
+
     const inviteUrl = onlineRoom ? buildInviteUrl(onlineRoom.gameId, botUsername) : '';
 
     return (
@@ -852,6 +896,8 @@ export const App: React.FC = () => {
             interactive={interactive}
             playerColor={playerColor}
             lastMove={lastMove}
+            hint={currentHint?.move}
+            onSelect={setSelectedSq}
             onMove={handleBoardMove}
             onInspectPiece={(p) => setInspectedPiece(p)}
           />
@@ -890,6 +936,20 @@ export const App: React.FC = () => {
                   {inviteCopied ? uz.home.copied : uz.home.copyLink}
                 </button>
               </div>
+            </div>
+          )}
+
+          {showCoach && (
+            <div className="coach" role="status">
+              {selectedPiece && (
+                <PieceIcon
+                  type={selectedPiece.type}
+                  color={selectedPiece.color}
+                  pawnKind={selectedPiece.pawnKind}
+                  size={36}
+                />
+              )}
+              <p>{coachText}</p>
             </div>
           )}
 
@@ -934,7 +994,18 @@ export const App: React.FC = () => {
               </div>
             </m.div>
           ) : (
-            <div className="button-row">
+            <div className="game-actions">
+              {!isRemote && state.status === 'active' && (
+                <button
+                  type="button"
+                  className="btn btn-quiet"
+                  disabled={!interactive || currentHint !== null}
+                  onClick={askHint}
+                >
+                  <Icon name="hint" size={18} />
+                  {uz.game.hint}
+                </button>
+              )}
               {!isRemote && state.moveHistory.length > 0 && state.status === 'active' && (
                 <button
                   type="button"
@@ -1004,6 +1075,18 @@ export const App: React.FC = () => {
   const renderHome = () => (
     <div className="home">
       <HomeHero />
+
+      {!lessonDone && (
+        <section className="panel lesson-offer">
+          <div>
+            <h2 className="panel-title">{uz.lesson.offerTitle}</h2>
+            <p className="panel-text">{uz.lesson.offerText}</p>
+          </div>
+          <button type="button" className="btn btn-gold" onClick={() => setLessonOpen(true)}>
+            {uz.lesson.start}
+          </button>
+        </section>
+      )}
 
       {pausedGame && (
         <m.section className="resume-strip" {...POP_IN}>
@@ -1092,17 +1175,31 @@ export const App: React.FC = () => {
   return (
     <LazyMotion features={domAnimation} strict>
       <MotionConfig reducedMotion="user">
-        <div className={activeMode ? 'app-shell in-game' : 'app-shell'}>
+        <div className={activeMode || lessonOpen ? 'app-shell in-game' : 'app-shell'}>
           <main className="app-main">
-            <m.div key={activeMode ? 'game' : tab} {...SCREEN_IN}>
+            <m.div key={activeMode ? 'game' : lessonOpen ? 'lesson' : tab} {...SCREEN_IN}>
               {activeMode ? (
                 renderGameView()
+              ) : lessonOpen ? (
+                <LessonScreen
+                  showCoords={settings.showCoords}
+                  onSound={(kind) => playSound(settings.sound, kind)}
+                  onInspectPiece={setInspectedPiece}
+                  onDone={() => setLessonDone(true)}
+                  onPlay={() => {
+                    setLessonOpen(false);
+                    setTab('home');
+                    setBotDifficulty('easy');
+                    requestLocalGame('bot');
+                  }}
+                  onExit={() => setLessonOpen(false)}
+                />
               ) : tab === 'home' ? (
                 renderHome()
               ) : tab === 'leaderboard' ? (
                 <LeaderboardScreen entries={leaderboard} loading={loadingLb} />
               ) : tab === 'rules' ? (
-                <RulesScreen onInspectPiece={(p) => setInspectedPiece(p)} />
+                <RulesScreen onInspectPiece={setInspectedPiece} onOpenLesson={() => setLessonOpen(true)} />
               ) : tab === 'profile' ? (
                 <ProfileScreen user={user} games={userGames} />
               ) : (
@@ -1111,7 +1208,7 @@ export const App: React.FC = () => {
             </m.div>
           </main>
 
-          {!activeMode && (
+          {!activeMode && !lessonOpen && (
             <nav className="app-nav" aria-label="Asosiy menyu">
               {VISIBLE_NAV.map(({ id, icon, label }) => (
                 <button

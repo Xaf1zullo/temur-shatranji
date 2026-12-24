@@ -42,7 +42,7 @@ describe('Uzbek Latin i18n & Orthography', () => {
         'div',
         null,
         React.createElement(SettingsScreen, {
-          settings: { sound: true, haptics: true, showCoords: true },
+          settings: { sound: true, haptics: true, showCoords: true, tips: true },
           onChange: () => {},
         }),
         React.createElement('p', { 'data-testid': 'uz-alpha' }, alphabet),
