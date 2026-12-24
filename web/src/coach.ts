@@ -15,6 +15,7 @@ import {
   type Piece,
   type PieceType,
 } from '@temur/engine';
+import type { Mistake } from './ai/review';
 import { uz } from './i18n';
 
 /* What the game says to a player who does not know the rules yet */
@@ -141,6 +142,39 @@ export function describeHint(state: GameState, move: Move): string {
     taken: move.captured ? pieceName(move.captured) : '',
     becomes: move.promotionTo ? uz.pieces[move.promotionTo].name : '',
   });
+}
+
+/** What the biggest mistake of a game was, what it allowed and what was better */
+export function describeMistake(
+  state: GameState,
+  positions: GameState[],
+  { ply, better, punishment }: Mistake,
+  nameSide: boolean,
+): string {
+  const { move, moveNumber, color } = state.moveHistory[ply]!;
+  const piece = positions[ply]!.board.get(move.from)!;
+  const after = positions[ply + 1]!;
+  let result = '';
+  if (punishment && applyMove(after, punishment).winner) result = t.mistakeLost;
+  else if (punishment?.captured) result = fill(t.mistakeCost, { taken: pieceName(punishment.captured) });
+  else if (punishment && !isCitadelId(punishment.to)) {
+    result = fill(t.mistakeAnswer, {
+      piece: pieceName(after.board.get(punishment.from)!),
+      to: punishment.to,
+    });
+  }
+  return [
+    nameSide ? `${sideName(color)}.` : '',
+    fill(isCitadelId(move.to) ? t.mistakeCitadel : t.mistake, {
+      number: String(moveNumber),
+      piece: pieceName(piece),
+      to: move.to,
+    }),
+    result,
+    fill(t.mistakeBetter, { hint: describeHint(positions[ply]!, better) }),
+  ]
+    .filter(Boolean)
+    .join(' ');
 }
 
 /** Why the game is over, for someone who has never seen this ending */

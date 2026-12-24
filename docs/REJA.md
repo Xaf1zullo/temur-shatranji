@@ -80,11 +80,16 @@ Bajarildi: 2026-12-24. Tirik odamlar bilan sinash qoldi.
 
 ### 4-bosqich. O'yindan keyin
 
-- [ ] Tugagan o'yinni yurishma-yurish qayta ko'rish
-- [ ] Eng katta xatoni va o'rniga yaxshiroq yurishni ko'rsatish
-- [ ] Botga qarshi natijalar: har darajada nechta g'alaba
-- [ ] Natija kartasi: yuborishga tayyor rasm
-- [ ] Kunlik masala
+- [x] Tugagan o'yinni yurishma-yurish qayta ko'rish
+- [x] Eng katta xatoni va o'rniga yaxshiroq yurishni ko'rsatish
+- [x] Botga qarshi natijalar: har darajada nechta g'alaba
+- [x] Natija kartasi: yuborishga tayyor rasm
+- [x] Kunlik masala
+
+Bajarildi: 2026-12-24. Tirik odamlar bilan sinash qoldi.
+
+- 171 ta masala tayyor (57 tasi bir yurishli, 114 tasi ikki yurishli), har birining yechimi yagona ekani dastur bilan isbotlangan. Tugagach boshidan aylanadi. Yangisini `web/scripts/make-puzzles.ts` yasaydi.
+- 60 yurishli o'yin tahlili kompyuter brauzerida 7,7 soniya oldi, telefonda o'lchash qoldi.
 
 **Tayyor belgisi:** sinovchilarning yarmi ertasi kuni o'zi qaytib kiradi.
 

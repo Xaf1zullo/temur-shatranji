@@ -28,6 +28,8 @@ interface BoardViewProps {
   lastMove?: { from: SquareId; to: SquareId } | null;
   /** A suggested move, drawn as an arrow */
   hint?: { from: SquareId; to: SquareId } | null;
+  /** A move that turned out badly, drawn as a red arrow */
+  wrongMove?: { from: SquareId; to: SquareId } | null;
   onSelect?: (sq: SquareId | null) => void;
   onMove: (move: Move) => void;
   onInspectPiece: (piece: Piece) => void;
@@ -120,12 +122,12 @@ const BoardPiece = memo<BoardPieceProps>(
 type Point = ReturnType<typeof piecePosition>;
 
 /** Drawn from square centre to square centre, in units of one square */
-const HintArrow: React.FC<{ from: Point; to: Point }> = ({ from, to }) => {
+const Arrow: React.FC<{ from: Point; to: Point; wrong?: boolean }> = ({ from, to, wrong }) => {
   const length = Math.hypot(to.x - from.x, to.y - from.y);
   const angle = (Math.atan2(to.y - from.y, to.x - from.x) * 180) / Math.PI;
   const shaft = length - 0.42;
   return (
-    <svg className="hint-arrow" viewBox={`0 0 ${BOARD_WIDTH} 10`}>
+    <svg className={wrong ? 'hint-arrow is-wrong' : 'hint-arrow'} viewBox={`0 0 ${BOARD_WIDTH} 10`}>
       <path
         d={`M0.3-0.09H${shaft}V-0.28L${length} 0L${shaft} 0.28V0.09H0.3Z`}
         transform={`translate(${from.x + 0.5} ${from.y + 0.5}) rotate(${angle})`}
@@ -156,6 +158,7 @@ export const BoardView: React.FC<BoardViewProps> = ({
   playerColor,
   lastMove,
   hint,
+  wrongMove,
   onSelect,
   onMove,
   onInspectPiece,
@@ -414,7 +417,10 @@ export const BoardView: React.FC<BoardViewProps> = ({
             />
           ))}
         </AnimatePresence>
-        {hint && <HintArrow from={piecePosition(hint.from, flipped)} to={piecePosition(hint.to, flipped)} />}
+        {wrongMove && (
+          <Arrow wrong from={piecePosition(wrongMove.from, flipped)} to={piecePosition(wrongMove.to, flipped)} />
+        )}
+        {hint && <Arrow from={piecePosition(hint.from, flipped)} to={piecePosition(hint.to, flipped)} />}
         {dropTarget && (
           <div
             className="drop-halo"

@@ -677,6 +677,8 @@ ul {
 
 .game-side {
   display: grid;
+  /* Without this a long list of moves widens everything beside it */
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: 10px;
   min-width: 0;
@@ -774,6 +776,86 @@ ul {
   stroke: #15224a;
   stroke-width: 0.05;
   stroke-linejoin: round;
+}
+
+.hint-arrow.is-wrong {
+  fill: var(--danger);
+}
+
+/* ---------- After the game ---------- */
+
+.end-banner > .end-tally {
+  opacity: 0.85;
+  font-size: 0.9375rem;
+}
+
+.bot-tally {
+  text-align: center;
+}
+
+.review-verdict {
+  justify-content: space-between;
+}
+
+.review-controls {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+
+.review-moves {
+  /* The buttons measure their place from here */
+  position: relative;
+  gap: 6px 10px;
+}
+
+.review-move {
+  display: flex;
+  flex: none;
+  align-items: baseline;
+}
+
+.review-move button {
+  min-height: 36px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  font-size: 0.9375rem;
+}
+
+.review-move .move-number {
+  margin-right: 3px;
+}
+
+.review-move button.is-mistake {
+  box-shadow: inset 0 0 0 2px var(--danger);
+}
+
+.review-move button[aria-current] {
+  background: var(--gold);
+  color: #15224a;
+  font-weight: 650;
+}
+
+.game-side .puzzle-task {
+  gap: 4px;
+}
+
+.share-picture {
+  width: 100%;
+  max-height: 52dvh;
+  border-radius: 10px;
+  object-fit: contain;
+}
+
+a.btn {
+  color: inherit;
+  text-decoration: none;
+}
+
+a.btn-primary {
+  color: var(--accent-text);
 }
 
 /* ---------- Lesson ---------- */

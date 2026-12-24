@@ -98,7 +98,7 @@ describe('Coach', () => {
     const other = new TamerlaneGame();
     expect(explainEnd(other.resign('w'))).toBe('Oqlar taslim boʻldi.');
     const texts = Object.values(uz.game.endings).concat(Object.values(uz.coach));
-    const known = /\{(?!(loser|mover|side|piece|to|taken|becomes)\})/;
+    const known = /\{(?!(loser|mover|side|piece|to|taken|becomes|number|hint)\})/;
     for (const text of texts) expect(text).not.toMatch(known);
   });
 });

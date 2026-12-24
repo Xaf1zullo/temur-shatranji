@@ -11,6 +11,10 @@ const PATHS = {
   undo: 'M9 6 4.5 10.5 9 15M5 10.5h9a5 5 0 0 1 0 10h-3',
   flag: 'M6 21V4M6 5h11l-2.5 4L17 13H6',
   hint: 'M9 18h6M10 21h4M8.5 15c0-2-2.5-3-2.5-6.200a6 6 0 0 1 12 0c0 3.200-2.500 4.200-2.500 6.200z',
+  first: 'M18 5l-8 7 8 7M6 5v14',
+  previous: 'M15 5l-8 7 8 7',
+  following: 'M9 5l8 7-8 7',
+  last: 'M6 5l8 7-8 7M18 5v14',
   close: 'M6 6l12 12M18 6 6 18',
 } as const;
 

@@ -12,6 +12,9 @@ import {
   type SquareId,
 } from '@temur/engine';
 import type { AiDifficulty } from './ai/aiEngine';
+import type { MoveRequest, WorkerAnswer, WorkerRequest } from './ai/ai.worker';
+import type { Mistake, ReviewRequest } from './ai/review';
+import { addResult, describeResults, restoreBotResults } from './botResults';
 import { BoardView } from './components/BoardView';
 import { HomeHero } from './components/HomeHero';
 import { Icon, type IconName } from './components/Icons';
@@ -19,6 +22,8 @@ import { ConfirmModal } from './components/ConfirmModal';
 import { LessonScreen } from './components/LessonScreen';
 import { PieceGuideModal } from './components/PieceGuideModal';
 import { PieceIcon } from './components/PieceIcon';
+import { PuzzleScreen } from './components/PuzzleScreen';
+import { ReviewScreen } from './components/ReviewScreen';
 import {
   LeaderboardScreen,
   ProfileScreen,
@@ -28,11 +33,15 @@ import {
   type GameHistoryItem,
   type UserProfile,
 } from './components/Screens';
+import { ShareModal } from './components/ShareModal';
 import { SegmentedControl } from './components/SegmentedControl';
 import { describeHint, describePiece, explainEnd, explainSituation } from './coach';
 import { uz } from './i18n';
 import { playSound } from './sound';
 import { hasServer } from './hosting';
+import { gamePositions } from './positions';
+import { puzzleOf, restorePuzzleRecord, solvedOn, streakOn, today } from './puzzles';
+import { drawResultCard } from './shareCard';
 import { movesToSave, replaySavedGame, restoreSavedGame } from './savedGame';
 import { oneOf, usePersistentState } from './usePersistentState';
 import {
@@ -134,6 +143,13 @@ export const App: React.FC = () => {
   );
   const [botThinking, setBotThinking] = useState(false);
   const [lessonOpen, setLessonOpen] = useState(false);
+  const [botResults, setBotResults] = usePersistentState('botResults', restoreBotResults);
+  const [puzzleRecord, setPuzzleRecord] = usePersistentState('puzzle', restorePuzzleRecord);
+  /** The day whose puzzle is open; it does not change under the player at midnight */
+  const [puzzleDay, setPuzzleDay] = useState<number | null>(null);
+  const [reviewing, setReviewing] = useState(false);
+  const [picture, setPicture] = useState<Blob | null>(null);
+  const [preparingPicture, setPreparingPicture] = useState(false);
   const [lessonDone, setLessonDone] = usePersistentState('lessonDone', (stored) => stored === true);
   const [selectedSq, setSelectedSq] = useState<SquareId | null>(null);
   /** A suggestion, still without a move while it is being worked out; good for one position only */
@@ -253,8 +269,15 @@ export const App: React.FC = () => {
   useEffect(() => {
     const tg = getTelegramWebApp();
     if (!tg?.BackButton) return;
-    if (activeMode || lessonOpen) {
-      const onBack = () => (activeMode ? exitGameRef.current() : setLessonOpen(false));
+    if (activeMode || lessonOpen || puzzleDay !== null) {
+      const onBack = () => {
+        if (reviewing) setReviewing(false);
+        else if (activeMode) exitGameRef.current();
+        else {
+          setLessonOpen(false);
+          setPuzzleDay(null);
+        }
+      };
       tg.BackButton.show();
       tg.BackButton.onClick(onBack);
       return () => {
@@ -263,7 +286,7 @@ export const App: React.FC = () => {
       };
     }
     tg.BackButton.hide();
-  }, [activeMode, lessonOpen]);
+  }, [activeMode, lessonOpen, puzzleDay, reviewing]);
 
   // Connect WebSocket with automatic reconnect
   useEffect(() => {
@@ -500,26 +523,55 @@ export const App: React.FC = () => {
     );
   }, [activeMode, botDifficulty, botPlayerColor, state]);
 
-  /** Asks the worker for a move in the position on screen; returns a way to ignore the answer */
-  const askWorker = (difficulty: AiDifficulty, timeMs: number | undefined, onAnswer: (move: Move | null) => void) => {
+  /** Sends the worker a request; returns a way to ignore the answers, or null without a worker */
+  const askWorker = (
+    request: Omit<MoveRequest, 'id'> | (ReviewRequest & { type: 'review' }),
+    onAnswer: (answer: WorkerAnswer) => void,
+  ) => {
     const worker = workerRef.current;
     if (!worker) return null;
+    const send = (message: WorkerRequest) => worker.postMessage(message);
     const id = ++aiReqIdRef.current;
-    const onMessage = (ev: MessageEvent<{ id: number; move: Move | null }>) => {
+    const onMessage = (ev: MessageEvent<WorkerAnswer>) => {
       if (ev.data.id !== id) return;
-      worker.removeEventListener('message', onMessage);
-      onAnswer(ev.data.move);
+      if (ev.data.type !== 'progress') worker.removeEventListener('message', onMessage);
+      onAnswer(ev.data);
     };
     worker.addEventListener('message', onMessage);
-    // Only positions since the last capture or pawn move can come up again
-    const pastFens = state.undoStack.slice(state.undoStack.length - state.halfMoveClock).map(toFEN);
-    worker.postMessage({ id, fen: toFEN(state), pastFens, difficulty, timeMs });
-    return () => worker.removeEventListener('message', onMessage);
+    send({ ...request, id });
+    return () => {
+      worker.removeEventListener('message', onMessage);
+      if (request.type === 'review') send({ type: 'stop', id: ++aiReqIdRef.current });
+    };
   };
+
+  /** Asks for a move in the position on screen */
+  const askMove = (difficulty: AiDifficulty, timeMs: number | undefined, onMove: (move: Move | null) => void) =>
+    askWorker(
+      {
+        type: 'move',
+        fen: toFEN(state),
+        // Only positions since the last capture or pawn move can come up again
+        pastFens: state.undoStack.slice(state.undoStack.length - state.halfMoveClock).map(toFEN),
+        difficulty,
+        timeMs,
+      },
+      (answer) => answer.type === 'move' && onMove(answer.move),
+    );
+
+  const analyseGame = (
+    request: ReviewRequest,
+    onProgress: (done: number) => void,
+    onResult: (mistake: Mistake | null) => void,
+  ) =>
+    askWorker({ ...request, type: 'review' }, (answer) => {
+      if (answer.type === 'progress') onProgress(answer.done);
+      if (answer.type === 'mistake') onResult(answer.mistake);
+    }) ?? (() => {});
 
   const askHint = () => {
     setHint({ position: state });
-    cancelHintRef.current = askWorker('hard', HINT_THINK_MS, (move) =>
+    cancelHintRef.current = askMove('hard', HINT_THINK_MS, (move) =>
       setHint(move && { position: state, move, text: describeHint(state, move) }),
     );
   };
@@ -540,7 +592,7 @@ export const App: React.FC = () => {
     const aiColor: Color = botPlayerColor === 'w' ? 'b' : 'w';
     if (state.turn !== aiColor) return;
 
-    const cancel = askWorker(botDifficulty, undefined, (move) => {
+    const cancel = askMove(botDifficulty, undefined, (move) => {
       setBotThinking(false);
       if (!move) return;
       const next = game.makeMove(move);
@@ -581,6 +633,9 @@ export const App: React.FC = () => {
 
   const triggerMoveFeedback = (nextState: GameState, isCapture: boolean) => {
     if (nextState.status !== 'active') {
+      if (activeMode === 'bot') {
+        setBotResults((results) => addResult(results, botDifficulty, nextState.winner, botPlayerColor));
+      }
       const myColor =
         activeMode === 'bot' ? botPlayerColor : activeMode === 'local' ? null : (onlineRoom?.myColor ?? null);
       const lost = nextState.winner !== null && myColor !== null && nextState.winner !== myColor;
@@ -721,6 +776,7 @@ export const App: React.FC = () => {
       wsRef.current.send(JSON.stringify({ type: 'game:leave', gameId: onlineRoom.gameId }));
     }
     setRematch(null);
+    setReviewing(false);
     setActiveMode(null);
     activeGameIdRef.current = null;
     setOnlineRoom(null);
@@ -729,6 +785,38 @@ export const App: React.FC = () => {
   };
 
   exitGameRef.current = exitGame;
+
+  // Another game has begun, for example a rematch the opponent accepted
+  useEffect(() => {
+    if (state.status === 'active') setReviewing(false);
+  }, [state.status]);
+
+  const positions = useMemo(
+    () => (activeMode && state.status !== 'active' && state.moveHistory.length > 1 ? gamePositions(state) : null),
+    [activeMode, state],
+  );
+
+  const shareResult = async (winnerLabel: string) => {
+    const myColor = activeMode === 'bot' ? botPlayerColor : (onlineRoom?.myColor ?? null);
+    const outcome = state.winner === null ? 'draw' : state.winner === myColor ? 'won' : 'lost';
+    const title = myColor
+      ? uz.share[activeMode === 'bot' ? (`${outcome}Bot` as const) : (`${outcome}Online` as const)].replace('{level}', uz.home[botDifficulty])
+      : winnerLabel;
+    setPreparingPicture(true);
+    try {
+      const card = await drawResultCard(state, flipped, {
+        game: uz.app.title,
+        title,
+        reason: explainEnd(state) ?? '',
+        address: (window.location.host + window.location.pathname).replace(/\/$/, ''),
+      });
+      setPicture(card);
+    } catch {
+      setNotice(uz.share.failed);
+    } finally {
+      setPreparingPicture(false);
+    }
+  };
 
   const renderEndBanner = () => {
     const status = onlineRoom?.status === 'waiting' ? 'waiting' : state.status;
@@ -758,6 +846,7 @@ export const App: React.FC = () => {
       <m.div className="end-banner" role="status" {...POP_IN}>
         <strong>{winnerLabel}</strong>
         <span>{explainEnd(state)}</span>
+        {activeMode === 'bot' && <span className="end-tally">{describeResults(botResults, botDifficulty)}</span>}
         {onlineRoom?.rated === false && <span>{uz.game.unrated}</span>}
         {rematchText && <span>{rematchText}</span>}
         <div className="button-row">
@@ -776,6 +865,19 @@ export const App: React.FC = () => {
               {offeredByMe ? uz.game.rematchWaiting : rematch ? uz.game.rematchAccept : uz.game.rematch}
             </button>
           )}
+          {positions && (
+            <button type="button" className="btn btn-on-dark" onClick={() => setReviewing(true)}>
+              {uz.review.open}
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-on-dark"
+            disabled={preparingPicture}
+            onClick={() => void shareResult(winnerLabel)}
+          >
+            {preparingPicture ? uz.share.preparing : uz.share.open}
+          </button>
           <button type="button" className="btn btn-on-dark" onClick={exitGame}>
             {uz.game.backToHome}
           </button>
@@ -1072,6 +1174,32 @@ export const App: React.FC = () => {
       .replace('{level}', uz.home[savedGame.difficulty].toLowerCase())
       .replace('{move}', String(Math.floor(savedGame.moves.length / 2) + 1));
 
+  const day = today();
+  const streak = streakOn(puzzleRecord, day);
+  const isPuzzleSolved = puzzleRecord.lastSolved === day;
+  const botTally = describeResults(botResults, botDifficulty);
+
+  const renderPuzzleOffer = () => (
+    <section className="panel lesson-offer">
+      <div>
+        <h2 className="panel-title">{uz.puzzle.title}</h2>
+        <p className="panel-text">
+          {isPuzzleSolved
+            ? uz.puzzle.offerDone
+            : uz.puzzle.offer.replace('{n}', puzzleOf(day).moves.length > 1 ? '2' : '1')}
+          {streak > 0 && ` ${uz.puzzle.streak.replace('{streak}', String(streak))}`}
+        </p>
+      </div>
+      <button
+        type="button"
+        className={isPuzzleSolved ? 'btn btn-quiet' : 'btn btn-gold'}
+        onClick={() => setPuzzleDay(day)}
+      >
+        {isPuzzleSolved ? uz.puzzle.again : uz.puzzle.start}
+      </button>
+    </section>
+  );
+
   const renderHome = () => (
     <div className="home">
       <HomeHero />
@@ -1106,6 +1234,9 @@ export const App: React.FC = () => {
         </m.section>
       )}
 
+      {/* A newcomer needs the lesson first; the puzzle then waits at the bottom */}
+      {lessonDone && renderPuzzleOffer()}
+
       <section className="panel home-bot">
         <h2 className="panel-title">{uz.home.playBot}</h2>
         <SegmentedControl
@@ -1126,6 +1257,7 @@ export const App: React.FC = () => {
         <button type="button" className="btn btn-primary btn-wide" onClick={() => requestLocalGame('bot')}>
           {uz.home.startBotGame}
         </button>
+        {botTally && <p className="panel-text bot-tally">{botTally}</p>}
       </section>
 
       <section className="panel home-people">
@@ -1169,16 +1301,29 @@ export const App: React.FC = () => {
           <span>{uz.home.passAndPlayDesc}</span>
         </button>
       </section>
+
+      {!lessonDone && renderPuzzleOffer()}
     </div>
   );
 
   return (
     <LazyMotion features={domAnimation} strict>
       <MotionConfig reducedMotion="user">
-        <div className={activeMode || lessonOpen ? 'app-shell in-game' : 'app-shell'}>
+        <div className={activeMode || lessonOpen || puzzleDay !== null ? 'app-shell in-game' : 'app-shell'}>
           <main className="app-main">
-            <m.div key={activeMode ? 'game' : lessonOpen ? 'lesson' : tab} {...SCREEN_IN}>
-              {activeMode ? (
+            <m.div key={activeMode ? (reviewing ? 'review' : 'game') : lessonOpen ? 'lesson' : puzzleDay !== null ? 'puzzle' : tab} {...SCREEN_IN}>
+              {activeMode && reviewing && positions ? (
+                <ReviewScreen
+                  state={state}
+                  positions={positions}
+                  playerColor={activeMode === 'bot' ? botPlayerColor : (onlineRoom?.myColor ?? null)}
+                  startFlipped={flipped}
+                  showCoords={settings.showCoords}
+                  onInspectPiece={setInspectedPiece}
+                  onAnalyse={analyseGame}
+                  onExit={() => setReviewing(false)}
+                />
+              ) : activeMode ? (
                 renderGameView()
               ) : lessonOpen ? (
                 <LessonScreen
@@ -1194,6 +1339,16 @@ export const App: React.FC = () => {
                   }}
                   onExit={() => setLessonOpen(false)}
                 />
+              ) : puzzleDay !== null ? (
+                <PuzzleScreen
+                  puzzle={puzzleOf(puzzleDay)}
+                  streak={streakOn(puzzleRecord, puzzleDay)}
+                  showCoords={settings.showCoords}
+                  onSound={(kind) => playSound(settings.sound, kind)}
+                  onInspectPiece={setInspectedPiece}
+                  onSolved={() => setPuzzleRecord((record) => solvedOn(record, puzzleDay))}
+                  onExit={() => setPuzzleDay(null)}
+                />
               ) : tab === 'home' ? (
                 renderHome()
               ) : tab === 'leaderboard' ? (
@@ -1208,7 +1363,7 @@ export const App: React.FC = () => {
             </m.div>
           </main>
 
-          {!activeMode && !lessonOpen && (
+          {!activeMode && !lessonOpen && puzzleDay === null && (
             <nav className="app-nav" aria-label="Asosiy menyu">
               {VISIBLE_NAV.map(({ id, icon, label }) => (
                 <button
@@ -1231,6 +1386,10 @@ export const App: React.FC = () => {
                 {notice}
               </m.div>
             )}
+          </AnimatePresence>
+
+          <AnimatePresence>
+            {picture && <ShareModal picture={picture} onClose={() => setPicture(null)} />}
           </AnimatePresence>
 
           <AnimatePresence>

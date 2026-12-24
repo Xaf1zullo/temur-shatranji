@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TamerlaneGame } from '@temur/engine';
 import { App } from '../src/App';
+import { PUZZLES, today } from '../src/puzzles';
 import { buildInviteUrl } from '../src/telegram';
 
 class FakeSocket {
@@ -46,6 +47,27 @@ class SilentWorker {
   terminate() {}
 }
 
+/** Workers that record what they are asked and answer when the test says so */
+function useAnsweringWorkers() {
+  class AnsweringWorker extends EventTarget {
+    asked: Array<Record<string, unknown>> = [];
+    constructor() {
+      super();
+      workers.push(this);
+    }
+    postMessage(message: Record<string, unknown>) {
+      this.asked.push(message);
+    }
+    terminate() {}
+    answer(message: Record<string, unknown>) {
+      this.dispatchEvent(new MessageEvent('message', { data: { id: this.asked.at(-1)!.id, ...message } }));
+    }
+  }
+  const workers: AnsweringWorker[] = [];
+  vi.stubGlobal('Worker', AnsweringWorker);
+  return workers;
+}
+
 // jsdom has no pointer events
 class FakePointerEvent extends MouseEvent {
   readonly pointerId: number;
@@ -79,6 +101,7 @@ describe('App game flow', () => {
   });
 
   const flush = () => act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+  const goHome = () => fireEvent.click(screen.getAllByRole('button', { name: 'Bosh sahifaga' })[0]!);
   const tap = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
 
   it('unlocks the board when a move is undone while the bot is thinking', async () => {
@@ -341,30 +364,15 @@ describe('App game flow', () => {
   });
 
   it('shows a hint until the position changes, and drops one that comes too late', async () => {
-    const workers: AnsweringWorker[] = [];
-    class AnsweringWorker extends EventTarget {
-      asked: Array<{ id: number }> = [];
-      constructor() {
-        super();
-        workers.push(this);
-      }
-      postMessage(message: { id: number }) {
-        this.asked.push(message);
-      }
-      terminate() {}
-      answer() {
-        const move = { from: 'f3', to: 'f4', kind: 'normal', notation: 'f3-f4' };
-        this.dispatchEvent(new MessageEvent('message', { data: { id: this.asked.at(-1)!.id, move } }));
-      }
-    }
-    vi.stubGlobal('Worker', AnsweringWorker);
+    const move = { from: 'f3', to: 'f4', kind: 'normal', notation: 'f3-f4' };
+    const workers = useAnsweringWorkers();
     const { container } = render(<App />);
     await flush();
     const arrows = () => container.querySelectorAll('.hint-arrow').length;
     tap(/Bitta ekranda/);
     tap('Maslahat');
     expect(arrows()).toBe(0);
-    act(() => workers[0]!.answer());
+    act(() => workers[0]!.answer({ type: 'move', move }));
     expect(arrows()).toBe(1);
     expect(screen.getByText('Shoh piyodasini f4 ga yuring.')).toBeTruthy();
     tap('e3');
@@ -373,7 +381,7 @@ describe('App game flow', () => {
 
     tap('Maslahat');
     tap(/Ortga qaytarish/);
-    act(() => workers[0]!.answer());
+    act(() => workers[0]!.answer({ type: 'move', move }));
     expect(arrows()).toBe(0);
     expect((screen.getByRole('button', { name: 'Maslahat' }) as HTMLButtonElement).disabled).toBe(false);
   });
@@ -381,6 +389,120 @@ describe('App game flow', () => {
   it('gives no hints against another person online', async () => {
     await startOnline();
     expect(screen.queryByRole('button', { name: 'Maslahat' })).toBeNull();
+  });
+
+  it('counts the results against the bot on each level', async () => {
+    render(<App />);
+    await flush();
+    tap('Oson');
+    for (let i = 1; i <= 2; i++) {
+      tap('Oʻyinni boshlash');
+      tap('f3');
+      tap('f4');
+      tap(/Taslim boʻlish/);
+      tap('Ha');
+      expect(screen.getByText(`Oson: 0 gʻalaba, 0 durang, ${i} magʻlubiyat`)).toBeTruthy();
+      goHome();
+    }
+    tap('Qiyin');
+    expect(screen.queryByText(/magʻlubiyat/)).toBeNull();
+    cleanup();
+    render(<App />);
+    await flush();
+    tap('Oson');
+    expect(screen.getByText(/2 magʻlubiyat/)).toBeTruthy();
+  });
+
+  it('goes through a finished game and shows the biggest mistake', async () => {
+    const workers = useAnsweringWorkers();
+    const { container } = render(<App />);
+    await flush();
+    tap('Oʻyinni boshlash');
+    tap('f3');
+    tap('f4');
+    act(() => workers[0]!.answer({ type: 'move', move: { from: 'f8', to: 'f7', kind: 'normal' } }));
+    tap(/Taslim boʻlish/);
+    tap('Ha');
+    tap('Oʻyinni koʻrish');
+
+    const asked = workers[0]!.asked.at(-1) as { type: string; fens: string[]; color: string; drawn: boolean };
+    expect(asked).toMatchObject({ type: 'review', color: 'w', drawn: false });
+    expect(asked.fens).toHaveLength(3);
+    act(() => workers[0]!.answer({ type: 'progress', done: 0.5 }));
+    expect(screen.getByText(/qidirilmoqda: 50%/)).toBeTruthy();
+
+    const better = { from: 'e3', to: 'e4', kind: 'normal', notation: 'e3-e4' };
+    act(() => workers[0]!.answer({ type: 'mistake', mistake: { ply: 0, better, punishment: null } }));
+    expect(screen.getByText(/^Eng katta xato 1-yurishda: Shoh piyodasi f4 ga bordi\. Yaxshisi: /)).toBeTruthy();
+    expect(container.querySelectorAll('.hint-arrow')).toHaveLength(2);
+    expect((screen.getByRole('button', { name: 'Oldingi yurish' }) as HTMLButtonElement).disabled).toBe(true);
+
+    tap('Keyingi yurish');
+    expect(container.querySelectorAll('.hint-arrow')).toHaveLength(0);
+    expect(container.querySelector('[aria-current="step"]')!.textContent).toBe('f3-f4');
+    fireEvent.keyDown(window, { key: 'ArrowRight' });
+    expect(container.querySelector('[aria-current="step"]')!.textContent).toBe('f8-f7');
+    tap('Koʻrsatish');
+    expect(container.querySelectorAll('.hint-arrow')).toHaveLength(2);
+
+    tap('Tahlildan chiqish');
+    expect(screen.getByText('Siz yutqazdingiz')).toBeTruthy();
+    expect(workers[0]!.asked.at(-1)!.type).toBe('stop');
+  });
+
+  it('closes the review when the opponent starts another online game', async () => {
+    const { ws } = await startOnline();
+    const moveHistory = [
+      { from: 'f3', to: 'f4', kind: 'normal', notation: 'f3-f4', color: 'w', moveNumber: 1 },
+      { from: 'f8', to: 'f7', kind: 'normal', notation: 'f8-f7', color: 'b', moveNumber: 1 },
+    ];
+    act(() => ws.receive(roomState({ status: 'resigned', winner: 'w', moveHistory })));
+    tap('Oʻyinni koʻrish');
+    expect(screen.getByText('Oʻyin tahlili')).toBeTruthy();
+    act(() => ws.receive(roomState()));
+    expect(screen.queryByText('Oʻyin tahlili')).toBeNull();
+  });
+
+  it('gives a puzzle a day and counts the days in a row', async () => {
+    const index = PUZZLES.findIndex((p) => p.moves.length === 3 && p.moves.every((m) => m.kind !== 'promotion'));
+    const day = (n: number) => vi.setSystemTime(new Date(2026, 0, 1 + n, 12));
+    day(0);
+    const first = (((index - today()) % PUZZLES.length) + PUZZLES.length) % PUZZLES.length;
+    const { moves, fen } = PUZZLES[index]!;
+    const play = ({ from, to }: { from: string; to: string }) => {
+      tap(from);
+      tap(to);
+    };
+    const wrong = new TamerlaneGame(TamerlaneGame.fromFEN(fen).getState())
+      .getLegalMoves()
+      .find((m) => m.from !== moves[0]!.from && m.kind === 'normal')!;
+
+    day(first);
+    render(<App />);
+    await flush();
+    expect(screen.getByText('Bugungi masala: oqlar 2 yurishda yutadi.')).toBeTruthy();
+    tap('Yechish');
+    play(wrong);
+    expect(screen.getByText(/yutuqqa olib bormaydi/)).toBeTruthy();
+    act(() => void vi.advanceTimersByTime(1000));
+    play(moves[0]!);
+    expect(screen.getByText(/Endi oxirgi yurishni toping/)).toBeTruthy();
+    act(() => void vi.advanceTimersByTime(1000));
+    play(moves[2]!);
+    expect(screen.getByText(/kunlaringiz: 1\./)).toBeTruthy();
+    goHome();
+    expect(screen.getByText(/Ertaga yangisi chiqadi\. Ketma-ket: 1 kun/)).toBeTruthy();
+    cleanup();
+
+    day(first + 1);
+    render(<App />);
+    await flush();
+    expect(screen.getByText(/Bugungi masala.*Ketma-ket: 1 kun/)).toBeTruthy();
+    cleanup();
+    day(first + 2);
+    render(<App />);
+    await flush();
+    expect(screen.queryByText(/Ketma-ket/)).toBeNull();
   });
 
   describe('dragging a piece', () => {

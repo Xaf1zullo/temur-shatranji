@@ -97,18 +97,35 @@ export interface SearchLimits {
   random?: () => number;
 }
 
+/**
+ * Working memory, several megabytes of it, shared by all searches: they run one after another, and
+ * a review of a game makes a hundred of them.
+ */
+const TABLES = {
+  keyLo: new Int32Array(TT_SIZE),
+  keyHi: new Int32Array(TT_SIZE),
+  ttMove: new Int32Array(TT_SIZE),
+  ttScore: new Int16Array(TT_SIZE),
+  ttDepth: new Int8Array(TT_SIZE),
+  ttBound: new Uint8Array(TT_SIZE),
+  moves: new Int32Array((MAX_PLY + 40) * MOVES_PER_PLY),
+  order: new Int32Array((MAX_PLY + 40) * MOVES_PER_PLY),
+  killers: new Int32Array((MAX_PLY + 40) * 2),
+  history: new Int32Array(64 * CELLS),
+};
+
 export class Searcher {
   readonly board: FastBoard;
-  private readonly keyLo = new Int32Array(TT_SIZE);
-  private readonly keyHi = new Int32Array(TT_SIZE);
-  private readonly ttMove = new Int32Array(TT_SIZE);
-  private readonly ttScore = new Int16Array(TT_SIZE);
-  private readonly ttDepth = new Int8Array(TT_SIZE);
-  private readonly ttBound = new Uint8Array(TT_SIZE);
-  private readonly moves = new Int32Array((MAX_PLY + 40) * MOVES_PER_PLY);
-  private readonly order = new Int32Array((MAX_PLY + 40) * MOVES_PER_PLY);
-  private readonly killers = new Int32Array((MAX_PLY + 40) * 2);
-  private readonly history = new Int32Array(64 * CELLS);
+  private readonly keyLo = TABLES.keyLo;
+  private readonly keyHi = TABLES.keyHi;
+  private readonly ttMove = TABLES.ttMove;
+  private readonly ttScore = TABLES.ttScore;
+  private readonly ttDepth = TABLES.ttDepth;
+  private readonly ttBound = TABLES.ttBound;
+  private readonly moves = TABLES.moves;
+  private readonly order = TABLES.order;
+  private readonly killers = TABLES.killers;
+  private readonly history = TABLES.history;
   /** Hashes of the positions of the game so far, then of the line being examined */
   private readonly pastLo: number[] = [];
   private readonly pastHi: number[] = [];
@@ -133,6 +150,10 @@ export class Searcher {
     const { maxDepth, timeMs, exactScores } = this.limits;
     const random = this.limits.random ?? Math.random;
     const started = Date.now();
+    // An entry without its key or its bound is never read, so the rest may stay as it is
+    for (const table of [this.keyLo, this.keyHi, this.ttBound, this.ttMove, this.killers, this.history]) {
+      table.fill(0);
+    }
     this.deadline = started + timeMs;
 
     let best: ScoredMove[] = this.board.legalMoves().map((move) => ({ move, score: -INFINITE }));
@@ -143,7 +164,6 @@ export class Searcher {
     }
     let depth = 0;
     if (best.length === 0) return { moves: best, depth, nodes: 0 };
-    if (best.length === 1 && !exactScores) return { moves: best, depth, nodes: 1 };
 
     while (depth < maxDepth && !this.stopped) {
       const round = this.searchRoot(best, depth + 1, exactScores ?? false);

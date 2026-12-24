@@ -1,5 +1,5 @@
 import { TamerlaneGame, generateLegalMoves, type Move } from '@temur/engine';
-import { describeMove } from './fastBoard';
+import { describeMove, type FastBoard } from './fastBoard';
 import { Searcher, type SearchLimits } from './search';
 
 export type AiDifficulty = 'easy' | 'medium' | 'hard';
@@ -16,6 +16,14 @@ const LEVELS: Record<AiDifficulty, Level> = {
   medium: { maxDepth: 2, timeMs: 1500, exactScores: true, noise: 30 },
   hard: { maxDepth: 40, timeMs: 2000, noise: 0 },
 };
+
+/** The engine's own version of a move found on the fast board */
+export function toEngineMove(board: FastBoard, move: number, legal: Move[]): Move | undefined {
+  const { from, to, via, kind } = describeMove(board, move);
+  return legal.find(
+    (m) => m.from === from && m.to === to && (!kind || m.kind === kind) && (!via || m.via === via),
+  );
+}
 
 /**
  * The bot's move. `pastFens` are the earlier positions of the game, oldest first; without them it
@@ -49,9 +57,5 @@ export function chooseBestAiMove(
     }
   }
 
-  const { from, to, via, kind } = describeMove(searcher.board, best.move);
-  const chosen = legal.find(
-    (m) => m.from === from && m.to === to && (!kind || m.kind === kind) && (!via || m.via === via),
-  );
-  return chosen ?? legal[0]!;
+  return toEngineMove(searcher.board, best.move, legal) ?? legal[0]!;
 }

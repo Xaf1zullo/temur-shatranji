@@ -42,7 +42,8 @@
     "savedGameLost": "Saqlangan oʻyinni ochib boʻlmadi. Yangi oʻyin boshlang.",
     "resumeText": "{name} bilan oʻyiningiz davom etmoqda, vaqt yuryapti.",
     "resume": "Oʻyinga qaytish",
-    "yourColor": "Sizning rangingiz"
+    "yourColor": "Sizning rangingiz",
+    "results": "{level}: {wins} gʻalaba, {draws} durang, {losses} magʻlubiyat"
   },
   "game": {
     "white": "Oqlar",
@@ -150,7 +151,58 @@
     "whyPromotion": "U {becomes}ga aylanadi.",
     "whyCapture": "Raqib donasini olasiz: {taken}.",
     "whyGivesCheck": "Raqibga shox beradi.",
-    "whyEscape": "U hujum ostida edi, bu katak xavfsiz."
+    "whyEscape": "U hujum ostida edi, bu katak xavfsiz.",
+    "mistake": "Eng katta xato {number}-yurishda: {piece} {to} ga bordi.",
+    "mistakeCitadel": "Eng katta xato {number}-yurishda: {piece} qalʼaga kirdi.",
+    "mistakeCost": "Shundan keyin raqib uni jazolay olardi: {taken} yoʻqoladi.",
+    "mistakeAnswer": "Shundan keyin raqibning kuchli javobi bor edi: {piece} {to} ga.",
+    "mistakeLost": "Shundan keyin raqib darrov yuta olardi.",
+    "mistakeBetter": "Yaxshisi: {hint}"
+  },
+  "review": {
+    "open": "Oʻyinni koʻrish",
+    "title": "Oʻyin tahlili",
+    "exit": "Tahlildan chiqish",
+    "searching": "Eng katta xato qidirilmoqda: {percent}%",
+    "noMistake": "Katta xato topilmadi. Yaxshi oʻyin!",
+    "show": "Koʻrsatish",
+    "first": "Oʻyin boshi",
+    "previous": "Oldingi yurish",
+    "following": "Keyingi yurish",
+    "last": "Oʻyin oxiri"
+  },
+  "share": {
+    "open": "Ulashish",
+    "preparing": "Tayyorlanmoqda...",
+    "title": "Natijangiz tayyor",
+    "text": "Rasmni doʻstlaringizga yuboring. Uni bosib turib ham saqlasa boʻladi.",
+    "alt": "Oʻyin natijasi va oxirgi holat tushirilgan rasm",
+    "send": "Yuborish",
+    "save": "Saqlash",
+    "close": "Yopish",
+    "failed": "Rasm tayyorlanmadi. Qayta urinib koʻring.",
+    "wonBot": "{level} botni yutdim!",
+    "lostBot": "{level} bot meni yutdi",
+    "drawBot": "{level} bot bilan durang",
+    "wonOnline": "Onlayn oʻyinda yutdim!",
+    "lostOnline": "Onlayn oʻyinda yutqazdim",
+    "drawOnline": "Onlayn oʻyinda durang"
+  },
+  "puzzle": {
+    "title": "Kunlik masala",
+    "offer": "Bugungi masala: oqlar {n} yurishda yutadi.",
+    "offerDone": "Bugungisini yechdingiz. Ertaga yangisi chiqadi.",
+    "streak": "Ketma-ket: {streak} kun.",
+    "start": "Yechish",
+    "again": "Yana koʻrish",
+    "goal": "Oqlar {n} yurishda yutadi",
+    "rule": "Toʻgʻri yechim bitta.",
+    "swapLeft": "Eʼtibor bering: qora Shoh hali donasi bilan joy almasha oladi.",
+    "wrong": "Bu yurish yutuqqa olib bormaydi. Yana urinib koʻring.",
+    "good": "Toʻgʻri! Endi oxirgi yurishni toping.",
+    "solved": "Barakalla!",
+    "solvedTitle": "Masala yechildi",
+    "solvedText": "Ketma-ket yechgan kunlaringiz: {streak}. Ertaga yangi masala chiqadi."
   },
   "lesson": {
     "offerTitle": "Birinchi marta oʻynayapsizmi?",
