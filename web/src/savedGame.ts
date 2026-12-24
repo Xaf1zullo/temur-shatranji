@@ -6,7 +6,7 @@ export interface SavedGame {
   mode: 'bot' | 'local';
   playerColor: Color;
   difficulty: AiDifficulty;
-  moves: Array<Pick<Move, 'from' | 'to' | 'kind'>>;
+  moves: Array<Pick<Move, 'from' | 'to' | 'kind' | 'via'>>;
 }
 
 export function restoreSavedGame(stored: unknown): SavedGame | null {
@@ -23,7 +23,7 @@ export function restoreSavedGame(stored: unknown): SavedGame | null {
 }
 
 export const movesToSave = (state: GameState): SavedGame['moves'] =>
-  state.moveHistory.map(({ move: { from, to, kind } }) => ({ from, to, kind }));
+  state.moveHistory.map(({ move: { from, to, kind, via } }) => ({ from, to, kind, via }));
 
 /** Null when the moves no longer make a legal game, for example after a rule was corrected */
 export function replaySavedGame({ moves }: SavedGame): TamerlaneGame | null {

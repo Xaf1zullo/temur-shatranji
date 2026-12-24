@@ -288,13 +288,21 @@ function getPieceReachableMainSquares(
   return targets;
 }
 
+/** Whether the color could capture an enemy piece on the square, whatever stands there now */
 export function isSquareAttackedBy(
-  board: Map<SquareId, Piece>,
+  position: Map<SquareId, Piece>,
   targetSq: SquareId,
   attackerColor: Color,
 ): boolean {
   // Citadels cannot be attacked by enemy pieces
   if (isCitadelId(targetSq)) return false;
+
+  // Reachable squares count as captures only where an enemy stands, so put one there
+  let board = position;
+  if (!canCaptureTarget(position.get(targetSq), attackerColor)) {
+    board = new Map(position);
+    board.set(targetSq, { id: 'probe', color: oppositeColor(attackerColor), type: 'V' });
+  }
 
   for (const [sq, piece] of board.entries()) {
     if (piece.color !== attackerColor) continue;
@@ -719,6 +727,8 @@ export function applyMove(state: GameState, candidate: Move | { from: SquareId; 
   const move = legalMoves.find((m) => {
     if (m.from !== candidate.from || m.to !== candidate.to) return false;
     if ('kind' in candidate && candidate.kind && m.kind !== candidate.kind) return false;
+    // A teleporting pawn may reach the last rank by several squares, capturing or not
+    if ('via' in candidate && candidate.via && m.via !== candidate.via) return false;
     return true;
   });
 

@@ -170,6 +170,37 @@ describe('Pawn of Pawns (PP) Multi-Stage Rules & Variants', () => {
     expect(ppMoves.some((m) => m.to === 'j8' && m.kind === 'pawn_of_pawns_jump')).toBe(true);
   });
 
+  it('Stage 1: resting PP cannot jump at a piece that has a safe square to go to', () => {
+    const state = createEmptyState({ citadelRule: 'disabled', kingSwapRule: 'disabled' }, { turn: 'w' });
+    state.board.set('a1', { id: 'wK', color: 'w', type: 'K' });
+    state.board.set('k10', { id: 'bK', color: 'b', type: 'K' });
+    state.board.set('a10', {
+      id: 'w_pp', color: 'w', type: 'P', pawnKind: 'PP', pawnStage: 0, restingAtEnd: true,
+    });
+    state.board.set('k9', { id: 'bV', color: 'b', type: 'V' });
+    state.board.set('j9', { id: 'bP1', color: 'b', type: 'P', pawnKind: 'PRK' });
+    const canJump = () =>
+      generateLegalMoves(state).some((m) => m.from === 'a10' && m.to === 'j8');
+
+    // k8 is empty and safe: the Vizier escapes there
+    expect(canJump()).toBe(false);
+    // A Rook covering the empty k8 leaves it no escape
+    state.board.set('k2', { id: 'wR', color: 'w', type: 'R' });
+    expect(canJump()).toBe(true);
+  });
+
+  it('Stage 2: a teleport is played over the last-rank square that was chosen', () => {
+    const { state, from } = setupPawnTest('w', 'PP', {}, 1);
+    const file = from[0]!;
+    const right = `${String.fromCharCode(file.charCodeAt(0) + 1)}10`;
+    state.board.set(right, { id: 'bR', color: 'b', type: 'R' });
+    const teleports = generateLegalMoves(state).filter((m) => m.kind === 'pawn_of_pawns_teleport');
+    expect(teleports.map((m) => m.via).sort()).toEqual([`${file}10`, right].sort());
+    for (const move of teleports) {
+      expect(applyMove(state, move).board.has(right)).toBe(move.via !== right);
+    }
+  });
+
   it('Stage 2: second arrival at far rank teleports PP to f3 (f8 for Black) at pawnStage=2', () => {
     const { state, from } = setupPawnTest('w', 'PP', {}, 1);
     const move = generateLegalMoves(state).find((m) => m.from === from && m.kind === 'pawn_of_pawns_teleport');

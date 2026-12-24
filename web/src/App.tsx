@@ -4,6 +4,7 @@ import * as m from 'motion/react-m';
 import {
   TamerlaneGame,
   generateLegalMoves,
+  toFEN,
   type Color,
   type GameState,
   type Move,
@@ -502,6 +503,8 @@ export const App: React.FC = () => {
     setBotThinking(true);
     const reqId = ++aiReqIdRef.current;
     const fen = game.toFEN();
+    // Only positions since the last capture or pawn move can come up again
+    const pastFens = state.undoStack.slice(state.undoStack.length - state.halfMoveClock).map(toFEN);
 
     const onMessage = (ev: MessageEvent<{ id: number; move: Move | null }>) => {
       if (ev.data.id !== reqId) return;
@@ -516,7 +519,7 @@ export const App: React.FC = () => {
     };
 
     worker.addEventListener('message', onMessage);
-    worker.postMessage({ id: reqId, fen, difficulty: botDifficulty });
+    worker.postMessage({ id: reqId, fen, pastFens, difficulty: botDifficulty });
 
     return () => {
       // The search is abandoned (undo, exit, new game): drop its answer and unlock the board

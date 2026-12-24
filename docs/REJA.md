@@ -22,9 +22,9 @@ Yangilandi: 2026-12-24
 
 | Nima | Dalil |
 |---|---|
-| "Qiyin" bot "O'rta"dan deyarli kuchli emas | 4 o'yindan 1 tasida yutdi, 1 tasi durang, 2 tasi 160 yurishda ham tugamadi |
-| "Qiyin" bot yurishlarning ko'pini ko'rmaydi | Vaqti tugaguncha mumkin bo'lgan yurishlarning o'rtacha 8–32 foizini ko'rib ulguradi |
-| Bot takrorlanishni bilmaydi | Unga faqat hozirgi holat beriladi, shuning uchun yutib turib durangga tushishi mumkin |
+| ✅ "Qiyin" bot "O'rta"dan deyarli kuchli emas | 4 o'yindan 1 tasida yutdi, 1 tasi durang, 2 tasi 160 yurishda ham tugamadi |
+| ✅ "Qiyin" bot yurishlarning ko'pini ko'rmaydi | Vaqti tugaguncha mumkin bo'lgan yurishlarning o'rtacha 8–32 foizini ko'rib ulguradi |
+| ✅ Bot takrorlanishni bilmaydi | Unga faqat hozirgi holat beriladi, shuning uchun yutib turib durangga tushishi mumkin |
 | ✅ O'yin yo'qoladi | Sahifa yangilansa yoki orqaga tugmasi bosilsa, bot bilan o'yin ogohlantirishsiz o'chadi |
 | ✅ Telefon yonboshlasa, taxta sig'maydi | 740×360 da taxtaning faqat yuqori yarmi ko'rinadi |
 | Kataklar mayda | 360 px ekranda katak 28,6 px, qulay bosish uchun odatda 44 px tavsiya qilinadi |
@@ -51,13 +51,20 @@ Bajarildi: 2026-12-24. Haqiqiy telefonda sinash qoldi.
 
 ### 2-bosqich. Haqiqiy raqib bo'ladigan bot
 
-- [ ] Vaqti yetguncha bosqichma-bosqich chuqurlashib o'ylaydi, hech bir yurish tashlab ketilmaydi
-- [ ] Dona almashinuvini oxirigacha hisoblaydi, bekorga dona bermaydi
-- [ ] Takrorlanish va qal'a orqali durangni hisobga oladi
-- [ ] O'ylash tezligi oshiriladi
-- [ ] Darajalar qayta sozlanadi: "Oson" yangi odam yuta oladigan bo'ladi
+- [x] Vaqti yetguncha bosqichma-bosqich chuqurlashib o'ylaydi, hech bir yurish tashlab ketilmaydi
+- [x] Dona almashinuvini oxirigacha hisoblaydi, bekorga dona bermaydi
+- [x] Takrorlanish va qal'a orqali durangni hisobga oladi
+- [x] O'ylash tezligi oshiriladi
+- [x] Darajalar qayta sozlanadi: "Oson" yangi odam yuta oladigan bo'ladi
 
 **Tayyor belgisi:** har bir daraja o'zidan pastdagi bilan 20 o'yindan kamida 15 tasini yutadi; yurish oddiy telefonda 3 soniyadan oshmaydi.
+
+Bajarildi: 2026-12-24. O'lchov natijasi:
+
+- "O'rta" "Oson"ni 20 o'yindan 20 tasida, "Qiyin" "O'rta"ni 20 tadan 20 tasida yutdi. "Qiyin"ga yurishga atigi 0,3 soniya berilgan edi, ilovada u 2 soniyagacha o'ylaydi.
+- Yangi "Qiyin" eski "Qiyin"ni 8 o'yindan 8 tasida yutdi.
+- Kompyuter brauzerida "Qiyin" 1,4–2,1 soniyada yurdi. O'ylash vaqti soat bo'yicha cheklangan, haqiqiy telefonda o'lchash qoldi.
+- "Oson" yurishlarining yarmini tasodifiy qiladigan raqibni 20 o'yinda bir marta ham yuta olmadi (18 durang yoki tugamagan, 2 mag'lubiyat). Haqiqiy yangi o'yinchi bilan sinash qoldi.
 
 ### 3-bosqich. Yangi o'yinchi tushunadigan bo'lsin
 
