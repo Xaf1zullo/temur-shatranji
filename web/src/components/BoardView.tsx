@@ -1,5 +1,5 @@
 import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, type Transition } from 'motion/react';
+import { AnimatePresence, useMotionValue, type Transition } from 'motion/react';
 import * as m from 'motion/react-m';
 import {
   BLACK_CITADEL_ID,
@@ -43,6 +43,14 @@ const PIECE_TRANSITION: Transition = {
   opacity: { duration: 0.14 },
   scale: { duration: 0.18 },
 };
+const PLACED_BY_HAND: Transition = { duration: 0 };
+
+/** How far the pointer travels before a press becomes a drag, so a shaky tap stays a tap */
+const DRAG_START_PX = { mouse: 4, touch: 8 };
+/** A piece may be let go slightly outside its square, measured in squares from the centre */
+const DROP_REACH = 0.75;
+const LONG_PRESS_MS = 430;
+
 const CAPTURED = { opacity: 0, scale: 0.5, transition: { duration: 0.16, delay: 0.07 } };
 
 /** Left and top of a piece, measured in piece widths from the board's corner */
@@ -58,13 +66,25 @@ function piecePosition(sq: SquareId, flipped: boolean): { x: number; y: number }
   return { x, y: flipped ? rank : 9 - rank };
 }
 
-const BoardPiece = memo<{ tracked: TrackedPiece; flipped: boolean; selected: boolean }>(
-  ({ tracked, flipped, selected }) => {
+interface BoardPieceProps {
+  tracked: TrackedPiece;
+  flipped: boolean;
+  selected: boolean;
+  /** Its picture is following the pointer */
+  dragged: boolean;
+  /** It was dropped on this square, so it is already there: no slide or hop */
+  placedByHand: boolean;
+}
+
+const BoardPiece = memo<BoardPieceProps>(
+  ({ tracked, flipped, selected, dragged, placedByHand }) => {
     const { piece, sq, moves, justMoved } = tracked;
     const pos = piecePosition(sq, flipped);
     const x = `${pos.x * 100}%`;
     const y = `${pos.y * 100}%`;
-    const hops = moves > 0 && LEAPERS.has(piece.type);
+    const handMove = useRef(0);
+    if (placedByHand) handMove.current = moves;
+    const hops = moves > 0 && LEAPERS.has(piece.type) && handMove.current !== moves;
 
     return (
       <m.div
@@ -73,11 +93,13 @@ const BoardPiece = memo<{ tracked: TrackedPiece; flipped: boolean; selected: boo
         initial={{ x, y, opacity: 0, scale: 0.5 }}
         animate={{ x, y, opacity: 1, scale: 1 }}
         exit={CAPTURED}
-        transition={PIECE_TRANSITION}
+        transition={placedByHand ? PLACED_BY_HAND : PIECE_TRANSITION}
       >
         {/* A new key replays the CSS hop on every move */}
         <div key={hops ? moves : 0} className={hops ? 'piece-hop' : undefined}>
-          <div className={selected ? 'piece-art piece-lifted' : 'piece-art'}>
+          <div
+            className={dragged ? 'piece-art piece-dragged' : selected ? 'piece-art piece-lifted' : 'piece-art'}
+          >
             <PieceIcon
               type={piece.type}
               color={piece.color}
@@ -118,7 +140,15 @@ export const BoardView: React.FC<BoardViewProps> = ({
 }) => {
   const [selectedSq, setSelectedSq] = useState<SquareId | null>(null);
   const longPressTimer = useRef<number | null>(null);
-  const didLongPress = useRef(false);
+  // A press that turned into something else must not also count as a click
+  const skipClick = useRef(false);
+  const boardRef = useRef<HTMLDivElement | null>(null);
+  const press = useRef<{ sq: SquareId; pointerId: number; x: number; y: number; at: number } | null>(null);
+  const [drag, setDrag] = useState<{ sq: SquareId; piece: Piece; touch: boolean } | null>(null);
+  const [dropTarget, setDropTarget] = useState<SquareId | null>(null);
+  const [placed, setPlaced] = useState<{ pieceId: string; sq: SquareId } | null>(null);
+  const dragX = useMotionValue(0);
+  const dragY = useMotionValue(0);
   const pieces = useTrackedPieces(state.board);
 
   const targetMap = new Map<SquareId, Move>();
@@ -135,19 +165,114 @@ export const BoardView: React.FC<BoardViewProps> = ({
     }
   };
 
-  const handlePointerDown = (piece: Piece | undefined) => {
-    didLongPress.current = false;
+  const isMovable = (piece: Piece | undefined): piece is Piece =>
+    interactive && piece?.color === state.turn && (!playerColor || playerColor === state.turn);
+
+  const handlePointerDown = (e: React.PointerEvent, sq: SquareId, piece: Piece | undefined) => {
+    skipClick.current = false;
     clearLongPress();
-    if (!piece) return;
+    if (!piece || !e.isPrimary || e.button > 0) return;
+    if (isMovable(piece)) {
+      // The player may hold the piece while thinking, then drag it: whether this was a long
+      // press is known only on release
+      press.current = { sq, pointerId: e.pointerId, x: e.clientX, y: e.clientY, at: Date.now() };
+      return;
+    }
     longPressTimer.current = window.setTimeout(() => {
-      didLongPress.current = true;
+      skipClick.current = true;
       onInspectPiece(piece);
-    }, 430);
+    }, LONG_PRESS_MS);
+  };
+
+  /** The legal destination under the pointer, or the nearest one just outside it */
+  const findDropTarget = (from: SquareId, x: number, y: number, square: number): Move | null => {
+    let best: Move | null = null;
+    let bestDistance = Infinity;
+    const distanceTo = (sq: SquareId) => {
+      const pos = piecePosition(sq, flipped);
+      return Math.max(Math.abs(x / square - pos.x - 0.5), Math.abs(y / square - pos.y - 0.5));
+    };
+    if (distanceTo(from) <= 0.5) return null;
+    for (const move of legalMoves) {
+      if (move.from !== from) continue;
+      const distance = distanceTo(move.to);
+      if (distance <= DROP_REACH && distance < bestDistance) {
+        best = move;
+        bestDistance = distance;
+      }
+    }
+    return best;
+  };
+
+  const handlePointerMove = (e: React.PointerEvent) => {
+    const start = press.current;
+    const board = boardRef.current;
+    if (!start || !board || e.pointerId !== start.pointerId) return;
+    const touch = e.pointerType !== 'mouse';
+    if (!drag) {
+      const travelled = Math.hypot(e.clientX - start.x, e.clientY - start.y);
+      if (travelled < DRAG_START_PX[touch ? 'touch' : 'mouse']) return;
+      const piece = state.board.get(start.sq);
+      if (!isMovable(piece)) {
+        press.current = null;
+        return;
+      }
+      skipClick.current = true;
+      (e.target as Element).setPointerCapture?.(e.pointerId);
+      setSelectedSq(start.sq);
+      setDrag({ sq: start.sq, piece, touch });
+    }
+
+    const rect = board.getBoundingClientRect();
+    const square = rect.width / BOARD_WIDTH;
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    // Under a finger the piece is twice as big and held above it, where it can be seen
+    const size = touch ? 2 : 1.2;
+    dragX.set(x - (size * square) / 2);
+    dragY.set(y - (touch ? size * 1.05 : size / 2) * square);
+    setDropTarget(findDropTarget(start.sq, x, y, square)?.to ?? null);
+  };
+
+  const endPress = () => {
+    clearLongPress();
+    press.current = null;
+    setDrag(null);
+    setDropTarget(null);
+    // The click, if there is one, comes right after this event
+    window.setTimeout(() => {
+      skipClick.current = false;
+    }, 0);
+  };
+
+  const handlePointerUp = (e: React.PointerEvent) => {
+    const start = press.current;
+    const board = boardRef.current;
+    if (start && e.pointerId !== start.pointerId) return;
+    if (drag && start && board && interactive) {
+      const rect = board.getBoundingClientRect();
+      const move = findDropTarget(
+        start.sq,
+        e.clientX - rect.left,
+        e.clientY - rect.top,
+        rect.width / BOARD_WIDTH,
+      );
+      if (move) {
+        setSelectedSq(null);
+        setPlaced({ pieceId: drag.piece.id, sq: move.to });
+        onMove(move);
+      }
+    } else if (start && Date.now() - start.at >= LONG_PRESS_MS) {
+      const piece = state.board.get(start.sq);
+      skipClick.current = true;
+      if (piece) onInspectPiece(piece);
+    }
+    endPress();
   };
 
   const handleSquareClick = (sq: SquareId) => {
-    if (didLongPress.current) {
-      didLongPress.current = false;
+    if (skipClick.current) {
+      skipClick.current = false;
       return;
     }
     if (!interactive) return;
@@ -155,12 +280,13 @@ export const BoardView: React.FC<BoardViewProps> = ({
     const targetMove = targetMap.get(sq);
     if (targetMove) {
       setSelectedSq(null);
+      setPlaced(null);
       onMove(targetMove);
       return;
     }
 
     const piece = state.board.get(sq);
-    if (piece && piece.color === state.turn && (!playerColor || playerColor === state.turn)) {
+    if (isMovable(piece)) {
       setSelectedSq(selectedSq === sq ? null : sq);
     } else {
       setSelectedSq(null);
@@ -193,6 +319,7 @@ export const BoardView: React.FC<BoardViewProps> = ({
       isChecked && 'cell-check',
       target && (target.swappedPiece ? 'cell-target cell-swap' : 'cell-target'),
       target && piece && 'cell-capture',
+      isMovable(piece) && 'cell-movable',
     ]
       .filter(Boolean)
       .join(' ');
@@ -203,10 +330,8 @@ export const BoardView: React.FC<BoardViewProps> = ({
         type="button"
         className={classes}
         onClick={() => handleSquareClick(sq)}
-        onPointerDown={() => handlePointerDown(piece)}
-        onPointerUp={clearLongPress}
+        onPointerDown={(e) => handlePointerDown(e, sq, piece)}
         onPointerLeave={clearLongPress}
-        onPointerCancel={clearLongPress}
         onContextMenu={(e) => e.preventDefault()}
         aria-label={
           citadelOwner
@@ -236,7 +361,13 @@ export const BoardView: React.FC<BoardViewProps> = ({
   };
 
   return (
-    <div className="board">
+    <div
+      className={drag ? 'board is-dragging' : 'board'}
+      ref={boardRef}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={endPress}
+    >
       <div className="board-grid" role="grid" aria-label="Temur Shatranji taxtasi">
         {ranks.map((rank) => (
           <React.Fragment key={rank}>
@@ -249,9 +380,34 @@ export const BoardView: React.FC<BoardViewProps> = ({
       <div className="board-pieces" aria-hidden="true">
         <AnimatePresence initial={false}>
           {pieces.map((t) => (
-            <BoardPiece key={t.key} tracked={t} flipped={flipped} selected={selectedSq === t.sq} />
+            <BoardPiece
+              key={t.key}
+              tracked={t}
+              flipped={flipped}
+              selected={selectedSq === t.sq}
+              dragged={drag?.sq === t.sq}
+              placedByHand={placed?.sq === t.sq && placed.pieceId === t.piece.id}
+            />
           ))}
         </AnimatePresence>
+        {dropTarget && (
+          <div
+            className="drop-halo"
+            style={{
+              width: `${100 / BOARD_WIDTH}%`,
+              left: `${(piecePosition(dropTarget, flipped).x / BOARD_WIDTH) * 100}%`,
+              top: `${piecePosition(dropTarget, flipped).y * 10}%`,
+            }}
+          />
+        )}
+        {drag && (
+          <m.div
+            className="drag-piece"
+            style={{ x: dragX, y: dragY, width: `${((drag.touch ? 2 : 1.2) / BOARD_WIDTH) * 100}%` }}
+          >
+            <PieceIcon type={drag.piece.type} color={drag.piece.color} pawnKind={drag.piece.pawnKind} size="100%" />
+          </m.div>
+        )}
       </div>
     </div>
   );

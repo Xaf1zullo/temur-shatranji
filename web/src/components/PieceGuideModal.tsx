@@ -5,14 +5,7 @@ import type { PawnKind, PieceType } from '@temur/engine';
 import { uz } from '../i18n';
 import { Icon } from './Icons';
 import { PieceIcon } from './PieceIcon';
-
-const BACKDROP = { initial: { opacity: 0 }, animate: { opacity: 1 }, exit: { opacity: 0 }, transition: { duration: 0.16 } };
-const SHEET = {
-  initial: { y: 48 },
-  animate: { y: 0 },
-  exit: { y: 48 },
-  transition: { type: 'spring', stiffness: 420, damping: 34 },
-} as const;
+import { BACKDROP, SHEET } from './modalMotion';
 
 interface PieceGuideModalProps {
   pieceType: PieceType;

@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TamerlaneGame } from '@temur/engine';
 import { App } from '../src/App';
@@ -44,6 +44,19 @@ class SilentWorker {
   removeEventListener() {}
   postMessage() {}
   terminate() {}
+}
+
+// jsdom has no pointer events
+class FakePointerEvent extends MouseEvent {
+  readonly pointerId: number;
+  readonly pointerType: string;
+  readonly isPrimary: boolean;
+  constructor(type: string, init: PointerEventInit = {}) {
+    super(type, init);
+    this.pointerId = init.pointerId ?? 0;
+    this.pointerType = init.pointerType ?? '';
+    this.isPrimary = init.isPrimary ?? false;
+  }
 }
 
 const JOIN = { type: 'game:join', gameId: 'abc123' };
@@ -207,6 +220,140 @@ describe('App game flow', () => {
     expect(screen.getByRole('button', { name: 'Qiyin' }).getAttribute('aria-pressed')).toBe('true');
     tap('Sozlamalar');
     expect((screen.getByLabelText('Ovoz effektlari') as HTMLInputElement).checked).toBe(false);
+  });
+
+  it('continues an unfinished bot game after a reload, with undo', async () => {
+    render(<App />);
+    await flush();
+    tap('Qoralar');
+    tap('Oqlar');
+    tap('Qiyin');
+    tap('Oʻyinni boshlash');
+    tap('f3');
+    tap('f4');
+    cleanup();
+
+    const { container } = render(<App />);
+    await flush();
+    tap('Oson');
+    expect(screen.getByText(/qiyin daraja, 1-yurish/)).toBeTruthy();
+    tap('Davom ettirish');
+    expect(container.querySelectorAll('.move-chip')).toHaveLength(1);
+    expect(screen.getByText('Bot (qiyin)')).toBeTruthy();
+    tap(/Ortga qaytarish/);
+    expect(container.querySelectorAll('.move-chip')).toHaveLength(0);
+    tap(/Bosh sahifa/);
+    expect(screen.queryByText(/tugamagan/)).toBeNull();
+  });
+
+  it('asks before a new game replaces an unfinished one', async () => {
+    const { container } = render(<App />);
+    await flush();
+    tap(/Bitta ekranda/);
+    tap('f3');
+    tap('f4');
+    tap(/Bosh sahifa/);
+    tap('Oʻyinni boshlash');
+    const dialog = () => screen.getByRole('dialog');
+    expect(dialog().textContent).toMatch(/u oʻchadi/);
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Davom ettirish' }));
+    expect(container.querySelectorAll('.move-chip')).toHaveLength(1);
+    tap(/Bosh sahifa/);
+    tap('Oʻyinni boshlash');
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Yangi oʻyin' }));
+    expect(container.querySelectorAll('.move-chip')).toHaveLength(0);
+    expect(screen.getByText('Bot (oʻrta)')).toBeTruthy();
+  });
+
+  it('ignores a saved game that is damaged or no longer legal', async () => {
+    const saved = { mode: 'bot', playerColor: 'w', difficulty: 'easy' };
+    localStorage.setItem('unfinishedGame', JSON.stringify({ ...saved, moves: 'x' }));
+    render(<App />);
+    await flush();
+    expect(screen.queryByText(/tugamagan/)).toBeNull();
+    cleanup();
+    localStorage.setItem(
+      'unfinishedGame',
+      JSON.stringify({ ...saved, moves: [{ from: 'f3', to: 'f9', kind: 'normal' }] }),
+    );
+    render(<App />);
+    await flush();
+    tap('Davom ettirish');
+    expect(screen.getByRole('alert').textContent).toMatch(/ochib boʻlmadi/);
+  });
+
+  it('lets the player resign against the bot', async () => {
+    render(<App />);
+    await flush();
+    tap('Oʻyinni boshlash');
+    expect(screen.queryByRole('button', { name: /Taslim/ })).toBeNull();
+    tap('f3');
+    tap('f4');
+    tap(/Taslim boʻlish/);
+    tap('Ha');
+    expect(screen.getByText('Qoralar gʻalaba qozondi')).toBeTruthy();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Bosh sahifaga' })[0]!);
+    expect(screen.queryByText(/tugamagan/)).toBeNull();
+  });
+
+  describe('dragging a piece', () => {
+    // 100 px squares: the board starts at 0,0 with an 80 px citadel column
+    const at = (sq: string) => ({
+      clientX: 80 + (sq.charCodeAt(0) - 97) * 100 + 50,
+      clientY: (10 - Number(sq.slice(1))) * 100 + 50,
+    });
+    const setup = async () => {
+      vi.stubGlobal('PointerEvent', FakePointerEvent);
+      vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({
+        left: 0, top: 0, width: 1260, height: 1000, right: 1260, bottom: 1000, x: 0, y: 0, toJSON: () => ({}),
+      });
+      const view = render(<App />);
+      await flush();
+      tap(/Bitta ekranda/);
+      const drag = (from: string, to: { clientX: number; clientY: number }, holdMs = 0) => {
+        const cell = screen.getByRole('button', { name: from });
+        const pointer = { pointerId: 1, isPrimary: true, pointerType: 'touch', bubbles: true };
+        fireEvent.pointerDown(cell, { ...pointer, ...at(from) });
+        act(() => void vi.advanceTimersByTime(holdMs));
+        fireEvent.pointerMove(cell, { ...pointer, ...to });
+        const halo = view.container.querySelector('.drop-halo') !== null;
+        fireEvent.pointerUp(cell, { ...pointer, ...to });
+        fireEvent.click(cell);
+        act(() => void vi.advanceTimersByTime(1));
+        return halo;
+      };
+      const chips = () => [...view.container.querySelectorAll('.move-chip')].map((c) => c.textContent);
+      return { ...view, drag, chips };
+    };
+    afterEach(() => vi.restoreAllMocks());
+
+    it('moves it to the square it is dropped on, or just beside', async () => {
+      const { drag, chips } = await setup();
+      expect(drag('f3', at('f4'))).toBe(true);
+      const { clientX, clientY } = at('f7');
+      drag('f8', { clientX: clientX + 65, clientY });
+      expect(chips()).toEqual(['1f3-f4', 'f8-f7']);
+    });
+
+    it('tells a held piece that is dragged from one held in place', async () => {
+      const { drag, chips } = await setup();
+      drag('f3', at('f4'), 2000);
+      expect(chips()).toEqual(['1f3-f4']);
+      expect(screen.queryByRole('dialog')).toBeNull();
+      drag('g8', at('g8'), 2000);
+      expect(screen.getByRole('dialog')).toBeTruthy();
+    });
+
+    it('puts it back when dropped where it cannot go', async () => {
+      const { drag, chips, container } = await setup();
+      drag('f8', at('f7')); // not this side's turn
+      expect(drag('f3', at('f6'))).toBe(false);
+      expect(chips()).toEqual([]);
+      expect(container.querySelector('.drag-piece')).toBeNull();
+      // The piece stays selected, so a tap can finish the move
+      tap('f4');
+      expect(chips()).toEqual(['1f3-f4']);
+    });
   });
 
   it('builds invite links through the bot, or the site when the bot is unknown', () => {

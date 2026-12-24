@@ -14,6 +14,7 @@ import type { AiDifficulty } from './ai/aiEngine';
 import { BoardView } from './components/BoardView';
 import { HomeHero } from './components/HomeHero';
 import { Icon, type IconName } from './components/Icons';
+import { ConfirmModal } from './components/ConfirmModal';
 import { PieceGuideModal } from './components/PieceGuideModal';
 import { PieceIcon } from './components/PieceIcon';
 import {
@@ -29,6 +30,7 @@ import { SegmentedControl } from './components/SegmentedControl';
 import { uz } from './i18n';
 import { playSound } from './sound';
 import { hasServer } from './hosting';
+import { movesToSave, replaySavedGame, restoreSavedGame } from './savedGame';
 import { oneOf, usePersistentState } from './usePersistentState';
 import {
   buildInviteUrl,
@@ -134,6 +136,10 @@ export const App: React.FC = () => {
   const [lastMove, setLastMove] = useState<{ from: SquareId; to: SquareId } | null>(null);
   const [inspectedPiece, setInspectedPiece] = useState<Piece | null>(null);
   const [resignConfirm, setResignConfirm] = useState(false);
+
+  const [savedGame, setSavedGame] = usePersistentState('unfinishedGame', restoreSavedGame);
+  /** A new game the player asked for while another is unfinished */
+  const [confirmStart, setConfirmStart] = useState<'bot' | 'local' | null>(null);
 
   const [settings, setSettings] = usePersistentState<AppSettings>('settings', (stored) => ({
     ...DEFAULT_SETTINGS,
@@ -469,6 +475,21 @@ export const App: React.FC = () => {
     };
   }, []);
 
+  // Keep the unfinished bot or one-screen game for the next visit
+  useEffect(() => {
+    if (activeMode !== 'bot' && activeMode !== 'local') return;
+    setSavedGame(
+      state.status === 'active' && state.moveHistory.length > 0
+        ? {
+            mode: activeMode,
+            playerColor: botPlayerColor,
+            difficulty: botDifficulty,
+            moves: movesToSave(state),
+          }
+        : null,
+    );
+  }, [activeMode, botDifficulty, botPlayerColor, state]);
+
   // Trigger AI move when it's Bot's turn
   useEffect(() => {
     if (activeMode !== 'bot' || state.status !== 'active') return;
@@ -565,8 +586,44 @@ export const App: React.FC = () => {
     triggerMoveFeedback(next, Boolean(move.captured));
   };
 
+  const requestLocalGame = (mode: 'bot' | 'local') => {
+    if (savedGame) setConfirmStart(mode);
+    else startLocalGame(mode);
+  };
+
+  const continueSavedGame = () => {
+    setConfirmStart(null);
+    if (!savedGame) return;
+    const restored = replaySavedGame(savedGame);
+    if (!restored) {
+      setSavedGame(null);
+      setNotice(uz.home.savedGameLost);
+      return;
+    }
+    const last = savedGame.moves[savedGame.moves.length - 1]!;
+    setGame(restored);
+    setGameTick((t) => t + 1);
+    setLastMove({ from: last.from, to: last.to });
+    setBotDifficulty(savedGame.difficulty);
+    setBotPlayerColor(savedGame.playerColor);
+    setActiveMode(savedGame.mode);
+    setFlipped(savedGame.mode === 'bot' && savedGame.playerColor === 'b');
+  };
+
+  const resign = () => {
+    setResignConfirm(false);
+    if (onlineRoom) {
+      sendWs({ type: 'game:resign', gameId: onlineRoom.gameId });
+      return;
+    }
+    const next = game.resign(botPlayerColor);
+    setGameTick((t) => t + 1);
+    triggerMoveFeedback(next, false);
+  };
+
   const startLocalGame = (mode: 'bot' | 'local') => {
     const fresh = new TamerlaneGame();
+    setConfirmStart(null);
     setGame(fresh);
     setGameTick((t) => t + 1);
     setLastMove(null);
@@ -864,12 +921,7 @@ export const App: React.FC = () => {
                 <button
                   type="button"
                   className="btn btn-danger"
-                  onClick={() => {
-                    setResignConfirm(false);
-                    if (onlineRoom) {
-                      sendWs({ type: 'game:resign', gameId: onlineRoom.gameId });
-                    }
-                  }}
+                  onClick={resign}
                 >
                   {uz.game.yes}
                 </button>
@@ -900,21 +952,24 @@ export const App: React.FC = () => {
                 </button>
               )}
               {isRemote && playerColor && state.status === 'active' && !isWaiting && (
-                <>
-                  <button
-                    type="button"
-                    className="btn btn-quiet"
-                    disabled={Boolean(onlineRoom?.drawOfferBy)}
-                    onClick={() => onlineRoom && sendWs({ type: 'game:draw_offer', gameId: onlineRoom.gameId })}
-                  >
-                    {onlineRoom?.drawOfferBy === playerColor ? uz.game.drawSent : uz.game.offerDraw}
-                  </button>
+                <button
+                  type="button"
+                  className="btn btn-quiet"
+                  disabled={Boolean(onlineRoom?.drawOfferBy)}
+                  onClick={() => onlineRoom && sendWs({ type: 'game:draw_offer', gameId: onlineRoom.gameId })}
+                >
+                  {onlineRoom?.drawOfferBy === playerColor ? uz.game.drawSent : uz.game.offerDraw}
+                </button>
+              )}
+              {playerColor &&
+                state.status === 'active' &&
+                !isWaiting &&
+                (isRemote || state.moveHistory.length > 0) && (
                   <button type="button" className="btn btn-quiet" onClick={() => setResignConfirm(true)}>
                     <Icon name="flag" size={18} />
                     {uz.game.resign}
                   </button>
-                </>
-              )}
+                )}
             </div>
           )}
 
@@ -937,6 +992,12 @@ export const App: React.FC = () => {
     );
   };
 
+  const savedGameText =
+    savedGame &&
+    (savedGame.mode === 'bot' ? uz.home.savedBotGame : uz.home.savedLocalGame)
+      .replace('{level}', uz.home[savedGame.difficulty].toLowerCase())
+      .replace('{move}', String(Math.floor(savedGame.moves.length / 2) + 1));
+
   const renderHome = () => (
     <div className="home">
       <HomeHero />
@@ -946,6 +1007,15 @@ export const App: React.FC = () => {
           <p>{uz.home.resumeText.replace('{name}', pausedGame.opponent)}</p>
           <button type="button" className="btn btn-primary" onClick={() => resumeGame(pausedGame)}>
             {uz.home.resume}
+          </button>
+        </m.section>
+      )}
+
+      {savedGame && (
+        <m.section className="resume-strip" {...POP_IN}>
+          <p>{savedGameText}</p>
+          <button type="button" className="btn btn-primary" onClick={continueSavedGame}>
+            {uz.home.continueGame}
           </button>
         </m.section>
       )}
@@ -967,7 +1037,7 @@ export const App: React.FC = () => {
           value={botPlayerColor}
           onChange={setBotPlayerColor}
         />
-        <button type="button" className="btn btn-primary btn-wide" onClick={() => startLocalGame('bot')}>
+        <button type="button" className="btn btn-primary btn-wide" onClick={() => requestLocalGame('bot')}>
           {uz.home.startBotGame}
         </button>
       </section>
@@ -1008,7 +1078,7 @@ export const App: React.FC = () => {
             </button>
           </>
         )}
-        <button type="button" className="choice" onClick={() => startLocalGame('local')}>
+        <button type="button" className="choice" onClick={() => requestLocalGame('local')}>
           <strong>{uz.home.passAndPlay}</strong>
           <span>{uz.home.passAndPlayDesc}</span>
         </button>
@@ -1060,6 +1130,23 @@ export const App: React.FC = () => {
               <m.div className="notice" role="alert" {...NOTICE_IN}>
                 {notice}
               </m.div>
+            )}
+          </AnimatePresence>
+
+          <AnimatePresence>
+            {confirmStart && (
+              <ConfirmModal
+                title={uz.home.replaceTitle}
+                text={`${savedGameText ?? ''} ${uz.home.replaceText}`}
+                onClose={() => setConfirmStart(null)}
+              >
+                <button type="button" className="btn btn-primary" onClick={continueSavedGame}>
+                  {uz.home.continueGame}
+                </button>
+                <button type="button" className="btn btn-quiet" onClick={() => startLocalGame(confirmStart)}>
+                  {uz.game.newGame}
+                </button>
+              </ConfirmModal>
             )}
           </AnimatePresence>
 

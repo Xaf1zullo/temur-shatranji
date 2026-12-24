@@ -1,42 +1,100 @@
-# Temur Shatranji: hozirgi holat va reja
+# Temur Shatranji: mukammallash rejasi
 
-Sana: 2026-12-23
+Yangilandi: 2026-12-24
+
+**Maqsad:** shaxmatni biladigan, lekin Temur shatranjini birinchi marta ko'rgan odam telefonda yordamsiz o'ynab, birinchi o'yinni oxirigacha yetkazsin va yana qaytsin.
+
+**Tartib:** avval o'yinning o'zi, keyin tarqatish, server eng oxirida.
 
 ## 1. Hozirgi holat
 
 | Qism | Holati |
 |---|---|
-| O'yin qoidalari | Manbalar bilan solishtirildi (2026-12-23), 3 ta xato tuzatildi. Farqlar: `docs/RULES.md`, 6-bo'lim |
-| Botga qarshi | Ishlaydi: 3 daraja, internetsiz ham o'ynaladi |
-| Bitta ekranda ikki kishi | Ishlaydi |
-| Do'st bilan / tasodifiy raqib | Lokal ishlaydi: soat, durang, taslim, reyting, o'yinga qaytish, "Yana o'ynash" |
-| GitHub'dagi sinov havolasi | Serversiz: faqat botga qarshi va bitta ekranda |
-| Telegram ichida | Sinalmagan: haqiqiy HTTPS manzil kerak |
-| Marketing va PR | Tizim yo'q. Tayyor asoslar: taklif havolasi, reyting jadvali, bot |
+| Qoidalar | Ochiq manbalar bilan solishtirilgan; mutaxassis hali ko'rmagan ([RULES.md](RULES.md), 6-bo'lim) |
+| Botga qarshi, bitta ekranda ikki kishi | Ishlaydi |
+| Onlayn, do'st bilan, reyting | Lokal ishlaydi, server kerak |
+| Sinov havolasi | https://xaf1zullo.github.io/temur-shatranji/ (serversiz) |
+| Telegram ichida, haqiqiy telefonlarda | Sinalmagan |
 
-Lokal ishga tushirish: `npm run dev`, keyin http://localhost:5173
+## 2. Topilgan zaif joylar
 
-## 2. Tizimdagi kamchiliklar
+2026-12-24 da o'lchandi: bot darajalari o'zaro 6 ta o'yin o'ynadi, sahifa 360×640 va 740×360 ekranda ochildi.
 
-### Ommaga chiqishdan oldin shart
+| Nima | Dalil |
+|---|---|
+| "Qiyin" bot "O'rta"dan deyarli kuchli emas | 4 o'yindan 1 tasida yutdi, 1 tasi durang, 2 tasi 160 yurishda ham tugamadi |
+| "Qiyin" bot yurishlarning ko'pini ko'rmaydi | Vaqti tugaguncha mumkin bo'lgan yurishlarning o'rtacha 8–32 foizini ko'rib ulguradi |
+| Bot takrorlanishni bilmaydi | Unga faqat hozirgi holat beriladi, shuning uchun yutib turib durangga tushishi mumkin |
+| ✅ O'yin yo'qoladi | Sahifa yangilansa yoki orqaga tugmasi bosilsa, bot bilan o'yin ogohlantirishsiz o'chadi |
+| ✅ Telefon yonboshlasa, taxta sig'maydi | 740×360 da taxtaning faqat yuqori yarmi ko'rinadi |
+| Kataklar mayda | 360 px ekranda katak 28,6 px, qulay bosish uchun odatda 44 px tavsiya qilinadi |
+| ✅ Donani sudrab bo'lmaydi | Faqat ikki marta bosib yuriladi |
+| Yangi odamga dars yo'q | 13 xil donani faqat matndan o'rganadi |
+| Havola chiroyli ko'rinmaydi | Belgi, ulashish rasmi va telefonga o'rnatish yo'q |
+| Ko'zi ojizlar uchun taxta yopiq | Ekran o'quvchi faqat "f3" deydi, qaysi dona turganini aytmaydi |
 
-1. ✅ So'rov cheklovi endi har bir IP manzilga alohida hisoblanadi.
-2. ✅ Tashqariga faqat HTTPS (Caddy) ochiq, server porti yopildi.
-3. ✅ Telegram ID boshqa o'yinchilarga ko'rinmaydi.
-4. ✅ Baza har kuni nusxalanadi, oxirgi 14 kun saqlanadi.
-5. ✅ Git tarixi boshlandi.
-6. ⬜ Server va domen, Telegram'da ikki telefonda sinov: [ISHGA-TUSHIRISH.md](ISHGA-TUSHIRISH.md)
+## 3. Bosqichlar
 
-### Keyingi navbatda
+Har bosqich oxirida havola yangilanadi, siz sinaysiz, izohlaringiz keyingi bosqichdan oldin tuzatiladi.
 
-7. ✅ Amal bajarilmasa yoki aloqa bo'lmasa, o'yinchi xabar ko'radi.
-8. ✅ Onlayn o'yinda olingan donalar ko'rinadi.
-9. ✅ Onlayn o'yindan chiqqan o'yinchiga "O'yinga qaytish" tugmasi chiqadi.
-10. ✅ Tugagan o'yinlar server xotirasidan o'chiriladi.
-11. ✅ Bitta juftlikning kuniga faqat 3 ta o'yini reytingga hisoblanadi.
-12. ✅ Server qayta ishga tushsa, takrorlanish hisobi va olingan donalar tiklanadi.
+### 1-bosqich. Sinovga xalaqit beradigan narsalar
 
-## 3. Marketing va PR
+- [x] Boshlangan o'yin saqlanadi, qaytganda "Davom ettirish" chiqadi
+- [x] Tugamagan o'yin ustidan yangisini boshlashdan oldin so'raladi
+- [x] Telefon yonboshlaganda taxta to'liq sig'adi
+- [x] Donani barmoq bilan sudrash; sudralganda dona kattalashib, barmoq ustida ko'rinadi
+- [x] Botga qarshi o'yinda taslim bo'lish
+
+Bajarildi: 2026-12-24. Haqiqiy telefonda sinash qoldi.
+
+**Tayyor belgisi:** 360 px telefonda 20 ta yurishda birorta ham noto'g'ri katak bosilmaydi; sahifa yangilansa ham o'yin joyida turadi.
+
+### 2-bosqich. Haqiqiy raqib bo'ladigan bot
+
+- [ ] Vaqti yetguncha bosqichma-bosqich chuqurlashib o'ylaydi, hech bir yurish tashlab ketilmaydi
+- [ ] Dona almashinuvini oxirigacha hisoblaydi, bekorga dona bermaydi
+- [ ] Takrorlanish va qal'a orqali durangni hisobga oladi
+- [ ] O'ylash tezligi oshiriladi
+- [ ] Darajalar qayta sozlanadi: "Oson" yangi odam yuta oladigan bo'ladi
+
+**Tayyor belgisi:** har bir daraja o'zidan pastdagi bilan 20 o'yindan kamida 15 tasini yutadi; yurish oddiy telefonda 3 soniyadan oshmaydi.
+
+### 3-bosqich. Yangi o'yinchi tushunadigan bo'lsin
+
+- [ ] 2 daqiqalik dars: har bir yangi dona bitta kichik mashq bilan. Avval jirafa, tuya, fil
+- [ ] Birinchi o'yinda dona tanlansa, qanday yurishi bir qatorda chiqadi
+- [ ] "Maslahat" tugmasi: bitta yaxshi yurishni ko'rsatadi
+- [ ] G'alati holatlar o'sha paytda tushuntiriladi: qal'a, shohni almashtirish, piyodalar piyodasi
+- [ ] O'yin tugaganda sababi oddiy gap bilan aytiladi
+
+**Tayyor belgisi:** qoidani bilmaydigan 5 kishidan 4 tasi yordamsiz birinchi o'yinni tugatadi.
+
+### 4-bosqich. O'yindan keyin
+
+- [ ] Tugagan o'yinni yurishma-yurish qayta ko'rish
+- [ ] Eng katta xatoni va o'rniga yaxshiroq yurishni ko'rsatish
+- [ ] Botga qarshi natijalar: har darajada nechta g'alaba
+- [ ] Natija kartasi: yuborishga tayyor rasm
+- [ ] Kunlik masala
+
+**Tayyor belgisi:** sinovchilarning yarmi ertasi kuni o'zi qaytib kiradi.
+
+### 5-bosqich. Sayqal
+
+- [ ] Belgi, ulashish rasmi, telefon ekraniga o'rnatish, internetsiz ochilish
+- [ ] Rus va ingliz tili
+- [ ] Ekran o'quvchi donani va katakni aytadi, klaviaturada o'ynash mumkin
+- [ ] Taxta rangini tanlash
+- [ ] Qoidalarni shaxmat tarixi mutaxassisi ko'rib chiqadi
+- [ ] Android va iPhone'da haqiqiy sinov
+
+**Tayyor belgisi:** uch xil telefonda bitta ham xatosiz to'liq o'yin; qoidalar bo'yicha ochiq savol qolmaydi.
+
+## 4. Server (egasi aytganda)
+
+Onlayn o'yin, reyting va Telegram uchun kerak. Xavfsizlik, zaxira nusxa va onlayn o'yin kamchiliklari bo'yicha ishlar bajarilgan. Qolgani: server va domen, Telegram'da ikki telefonda sinov: [ISHGA-TUSHIRISH.md](ISHGA-TUSHIRISH.md).
+
+## 5. Marketing va PR (o'yin mukammal bo'lgandan keyin)
 
 **Asosiy fikr:** "Amir Temur o'ynagan shaxmatni telefoningizda o'ynang." Jirafa, tuya va fil bor shaxmat o'zi yangilik, uni tushuntirish shart emas.
 
@@ -71,14 +129,6 @@ Hozir hech narsa o'lchanmaydi, shuning uchun reklama foyda berganini bilib bo'lm
 3. Ertasi kuni va 7 kundan keyin necha foizi qaytdi
 4. Bir o'yinchi o'rtacha nechta do'stini olib keldi
 
-## 4. Bosqichlar
+## 6. Hozircha qilinmaydi
 
-| Bosqich | Ishlar | Tayyor bo'lish belgisi |
-|---|---|---|
-| 1. Ishga tushirish | 2-bo'limdagi 1–6: server va domen; Telegram'da sinov | Ikki telefon Telegram'da o'yinni oxirigacha o'ynadi |
-| 2. Sinov guruhi | 7–9; o'rgatuvchi dars; o'lchov | 20–30 kishi o'ynadi, yarmidan ko'pi birinchi o'yinni tugatdi |
-| 3. Tarqalish | Natija kartasi, "Yana o'ynash", kunlik masala, xabarnoma | O'yinchilar do'st olib kela boshladi |
-| 4. PR | Videolar, kanal hamkorligi, turnir, 9-aprel | Oqim kelganda server bardosh berdi |
-| 5. Kengayish | Ingliz va rus tili, kuchliroq bot, o'yin tahlili | Chet eldan doimiy o'yinchilar |
-
-Reklamani 2-bosqichdan oldin boshlamaslik kerak: odamlar kelib qoidani tushunmasa, qaytmaydi.
+Turnirlar, chat, pullik imkoniyatlar, 3D taxta va alohida ilova. Ular asosiy o'yinni yaxshilamaydi, 5-bosqichdan keyin qayta ko'riladi.

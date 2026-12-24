@@ -494,6 +494,7 @@ ul {
   position: relative;
   width: 100%;
   aspect-ratio: 12.6 / 10;
+  touch-action: manipulation;
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
@@ -544,6 +545,39 @@ ul {
 
 .piece-lifted {
   transform: scale(1.16) translateY(-5%);
+}
+
+.piece-dragged {
+  opacity: 0.35;
+}
+
+/* Wider than a fingertip, so the chosen square is visible around it */
+.drop-halo {
+  position: absolute;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: rgb(31 59 138 / 0.28);
+  box-shadow: 0 0 0 2px var(--lapis);
+  scale: 2.3;
+}
+
+.drag-piece {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 3;
+  aspect-ratio: 1;
+  filter: drop-shadow(0 4px 5px rgb(16 26 54 / 0.35));
+}
+
+/* The finger moves the piece here, not the page */
+.cell-movable {
+  cursor: grab;
+  touch-action: none;
+}
+
+.is-dragging .board-cell {
+  cursor: grabbing;
 }
 
 .board-cell {
@@ -1095,6 +1129,57 @@ ul {
 
   .modal-card {
     border-radius: 20px;
+  }
+}
+
+/* A phone on its side: the board takes the full height, everything else goes beside it */
+@media (orientation: landscape) and (max-height: 500px) {
+  .in-game .app-main {
+    max-width: none;
+    padding: 6px 8px;
+  }
+
+  .game-layout {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    gap: 4px 12px;
+    height: calc(100dvh - 12px);
+  }
+
+  .game-topbar,
+  .game-side,
+  .player-bar {
+    grid-column: 2;
+  }
+
+  .game-topbar {
+    grid-row: 1;
+    padding: 0;
+  }
+
+  .game-board-col {
+    display: contents;
+  }
+
+  .game-board-col > .board {
+    grid-column: 1;
+    grid-row: 1 / -1;
+    width: min(calc((100dvh - 12px) * 1.26), 68vw);
+    align-self: center;
+  }
+
+  .game-board-col > .player-bar:first-child {
+    grid-row: 2;
+  }
+
+  .game-board-col > .player-bar:last-child {
+    grid-row: 4;
+  }
+
+  .game-side {
+    grid-row: 3;
+    overflow-y: auto;
+    padding: 4px 6px;
   }
 }
 
